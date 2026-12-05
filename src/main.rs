@@ -10,6 +10,7 @@ use rune::{
 };
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
+const FONT_LICENSE: &str = include_str!("../assets/fonts/allo/OFL.txt");
 const SIZE: (f32, f32) = (1160.0, 740.0);
 
 // Rune paints in linear sRGB. Keep the authored palette in familiar hex sRGB.
@@ -40,20 +41,20 @@ const fn rgb(hex: u32) -> Color {
     }
 }
 
-const BG: Color = rgb(0x101117);
-const RAIL: Color = rgb(0x14151e);
-const QUEUE: Color = rgb(0x191a24);
-const PANEL: Color = rgb(0x1b1d29);
-const INSET: Color = rgb(0x141620);
-const HOVER: Color = rgb(0x2a2c3d);
-const STROKE: Color = rgb(0x353747);
-const FOCUS: Color = rgb(0xa9a6ff);
-const INK: Color = rgb(0xf1f1f7);
-const SOFT: Color = rgb(0xb5b7cb);
-const DIM: Color = rgb(0x9599b0);
-const DARK_INK: Color = rgb(0x151425);
-const MINT: Color = rgb(0x8ee6bf);
-const ERROR: Color = rgb(0xffa6ad);
+const BG: Color = rgb(0xf8f7f6);
+const RAIL: Color = rgb(0xecebe9);
+const PANEL: Color = rgb(0xffffff);
+const INSET: Color = rgb(0xf5f4f2);
+const HOVER: Color = rgb(0xe6e5e2);
+const STROKE: Color = rgb(0xdcdad7);
+const FOCUS: Color = rgb(0x303432);
+const INK: Color = rgb(0x252725);
+const SOFT: Color = rgb(0x535854);
+const DIM: Color = rgb(0x666b67);
+const DARK_INK: Color = Color::WHITE;
+const MINT: Color = rgb(0x257151);
+const ERROR: Color = rgb(0xa83835);
+const BAR: f32 = 42.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
@@ -89,6 +90,7 @@ struct State {
     discover: bool,
     keywords: TextEdit,
     discoveries: Vec<Job>,
+    profile_edit: Option<TextEdit>,
     account_open: bool,
     account_checked: bool,
     account: Option<auth::Account>,
@@ -124,6 +126,7 @@ impl State {
             discover: false,
             keywords: TextEdit::new(""),
             discoveries: Vec::new(),
+            profile_edit: None,
             account_open: false,
             account_checked: false,
             account: None,
@@ -317,7 +320,7 @@ impl State {
     fn show_account(&mut self) {
         self.account_open = true;
         self.error = false;
-        if !self.account_checked && self.pending.is_none() {
+        if !self.demo && !self.account_checked && self.pending.is_none() {
             self.run_in_background("Checking for a local ChatGPT connection…", || {
                 TaskResult::Account(auth::current_account())
             });
@@ -507,23 +510,49 @@ fn rule() -> El {
 
 fn stage_tone(stage: Stage) -> Color {
     match stage {
-        Stage::Found => rgb(0x9babbc),
-        Stage::Ready => FOCUS,
+        Stage::Found => rgb(0x627589),
+        Stage::Ready => rgb(0x796493),
         Stage::Applied => MINT,
-        Stage::Interview => rgb(0xf3c998),
+        Stage::Interview => rgb(0x946d38),
         Stage::Archived => DIM,
     }
 }
 
 fn pill(value: impl Into<String>, tone: Color) -> El {
     row()
-        .h(23.0)
-        .px(8.0)
-        .center()
-        .radius(8.0)
-        .fill(tone.alpha(0.13))
-        .border(1.0, tone.alpha(0.23))
-        .child(label(value, 11.0, 570.0, tone))
+        .h(22.0)
+        .gap(6.0)
+        .center_y()
+        .child(el().size(6.0, 6.0).radius(3.0).fill(tone))
+        .child(label(value, 12.0, 480.0, tone))
+}
+
+// Original 20-point outline glyphs. Keep their stroke weight constant across chrome.
+macro_rules! glyph {
+    ($name:ident, $path:literal) => {
+        static $name: rune::Icon = rune::Icon {
+            name: stringify!($name), view: 20.0,
+            body: concat!(r#"<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.45" d=""#, $path, r#""/>"#),
+        };
+    };
+}
+glyph!(FILE, "M5 2.5h6l4 4v11H5z M11 2.5v4.5h4 M7.5 10h5 M7.5 13h4");
+glyph!(BOARD, "M3 4h14v12H3z M8 4v12 M12.5 4v12");
+glyph!(FOLDER, "M2 6V4h6l2 2h8v10H2z");
+glyph!(
+    SEARCH,
+    "M13 8.5a4.5 4.5 0 1 0-9 0 4.5 4.5 0 1 0 9 0 M12 12l4.5 4.5"
+);
+glyph!(ADD, "M10 4v12 M4 10h12");
+glyph!(
+    ACCOUNT,
+    "M13.5 7a3.5 3.5 0 1 0-7 0 3.5 3.5 0 1 0 7 0 M3 17c.7-3.5 3.3-5 7-5s6.3 1.5 7 5"
+);
+glyph!(STACK, "M3 6l7-3 7 3-7 3z M3 10l7 3 7-3 M3 14l7 3 7-3");
+glyph!(MAIL, "M2 4.5h16v11H2z M2.5 5l7.5 6 7.5-6");
+
+fn icon(shape: &'static rune::Icon, size: f32, color: Color) -> El {
+    rune::icon(shape, size).color(color)
 }
 
 fn button(
@@ -552,10 +581,9 @@ fn button_tx(
         .px(12.0)
         .center()
         .radius(8.0)
-        .fill(if strong { FOCUS } else { HOVER })
+        .fill(if strong { FOCUS } else { PANEL })
         .border(1.0, if strong { FOCUS } else { STROKE })
-        .press_scale(0.98)
-        .hover_brightness(if strong { 1.09 } else { 1.18 })
+        .hover_fill(if strong { rgb(0x474b48) } else { HOVER })
         .on_press_tx(action)
         .child(label(
             title,
@@ -640,271 +668,251 @@ fn active_choice(
         .label(title)
         .focusable(true)
         .hit()
-        .h(31.0)
-        .px(10.0)
+        .h(29.0)
+        .px(9.0)
         .center_y()
-        .radius(7.0)
-        .fill(if active {
-            FOCUS.alpha(0.16)
-        } else {
-            Color::TRANSPARENT
-        })
-        .border(
-            1.0,
-            if active {
-                FOCUS.alpha(0.32)
-            } else {
-                Color::TRANSPARENT
-            },
-        )
+        .radius(6.0)
+        .fill(if active { HOVER } else { Color::TRANSPARENT })
+        .hover_fill(HOVER)
         .on_press(action)
-        .child(label(title, 12.0, 620.0, if active { FOCUS } else { SOFT }))
+        .child(label(
+            title,
+            12.0,
+            if active { 590.0 } else { 465.0 },
+            if active { INK } else { SOFT },
+        ))
 }
 
-fn nav_entry(
-    key: String,
+fn side_action(
+    key: &str,
     title: &str,
-    count: usize,
-    tone: Color,
+    symbol: &'static rune::Icon,
     active: bool,
     action: impl Fn(&mut State) + 'static,
 ) -> El {
     row()
-        .key(key)
+        .key(key.to_owned())
         .role("button")
-        .label(format!("{title}, {count} roles"))
+        .label(title)
         .focusable(true)
         .hit()
         .w_full()
-        .h(35.0)
-        .px(9.0)
+        .h(31.0)
+        .px(8.0)
         .gap(9.0)
         .center_y()
-        .radius(8.0)
+        .radius(6.0)
         .fill(if active { HOVER } else { Color::TRANSPARENT })
-        .border(1.0, if active { STROKE } else { Color::TRANSPARENT })
+        .hover_fill(HOVER)
         .on_press(action)
-        .child(el().size(6.0, 6.0).radius(3.0).fill(tone))
-        .child(label(
-            title,
-            13.0,
-            if active { 660.0 } else { 500.0 },
-            if active { INK } else { SOFT },
-        ))
-        .child(spacer())
-        .child(label(count.to_string(), 12.0, 530.0, tone))
-}
-
-fn rail(s: &State) -> El {
-    let active = s.screen == Screen::Workspace;
-    let mut stages = col().gap(4.0).w_full().child(nav_entry(
-        "filter-all".into(),
-        "All roles",
-        s.desk.jobs.len(),
-        FOCUS,
-        active && s.filter.is_none(),
-        |s| s.set_filter(None),
-    ));
-    for stage in Stage::ALL {
-        let n = s.desk.jobs.iter().filter(|j| j.stage == stage).count();
-        stages = stages.child(nav_entry(
-            format!("filter-{}", stage.label()),
-            stage.label(),
-            n,
-            stage_tone(stage),
-            active && s.filter == Some(stage),
-            move |s| s.set_filter(Some(stage)),
-        ));
-    }
-    col()
-        .w(196.0)
-        .h_full()
-        .padding(15.0)
-        .gap(16.0)
-        .fill(RAIL)
+        .child(icon(symbol, 16.0, SOFT))
         .child(
-            row()
-                .h(36.0)
-                .gap(9.0)
-                .center_y()
-                .child(
-                    row()
-                        .size(30.0, 30.0)
-                        .center()
-                        .radius(9.0)
-                        .fill(FOCUS)
-                        .child(label("A", 16.0, 750.0, DARK_INK)),
-                )
-                .child(
-                    col()
-                        .gap(0.0)
-                        .child(label("ApplyDesk", 17.0, 730.0, INK))
-                        .child(label("JOB SEARCH WORKSPACE", 8.0, 650.0, DIM)),
-                ),
+            label(title, 13.0, 520.0, INK)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
         )
-        .child(rule())
-        .child(
-            col()
-                .gap(6.0)
-                .child(label("VIEWS", 10.0, 680.0, DIM))
-                .child(active_choice("view-queue", "▤  Queue", active, |s| {
-                    s.screen = Screen::Workspace
-                }))
-                .child(active_choice("view-board", "▦  Board", !active, |s| {
-                    s.screen = Screen::Board
-                })),
-        )
-        .child(
-            col()
-                .gap(7.0)
-                .child(label("PIPELINE", 10.0, 680.0, DIM))
-                .child(stages),
-        )
-        .child(spacer())
-        .child(
-            col()
-                .padding(10.0)
-                .gap(3.0)
-                .radius(8.0)
-                .fill(INSET)
-                .border(1.0, STROKE)
-                .child(label(
-                    if s.demo {
-                        "Sample workspace"
-                    } else {
-                        "On this Mac"
-                    },
-                    12.0,
-                    630.0,
-                    INK,
-                ))
-                .child(paragraph(
-                    if s.demo {
-                        "Fictional jobs. No changes saved."
-                    } else {
-                        "No sign-in. You submit each application."
-                    },
-                    11.0,
-                    DIM,
-                )),
-        )
-        .children(s.demo.then(|| {
-            button(
-                "exit-demo",
-                "Back to your workspace",
-                false,
-                State::start_fresh,
-            )
-        }))
 }
 
 fn matches(s: &State, j: &Job) -> bool {
     let q = s.search.text.trim().to_lowercase();
-    s.filter.is_none_or(|f| j.stage == f)
+    s.filter.is_none_or(|f| f == j.stage)
         && (q.is_empty()
             || [&j.title, &j.company, &j.location]
                 .iter()
                 .any(|v| v.to_lowercase().contains(&q)))
 }
 
-fn initial(value: &str) -> String {
-    value.chars().next().unwrap_or('•').to_uppercase().collect()
-}
-
-fn queue(s: &State) -> El {
-    let mut rows = col().gap(5.0).w_full();
-    let mut n = 0;
-    for (i, j) in s
-        .desk
-        .jobs
-        .iter()
-        .enumerate()
-        .filter(|(_, j)| matches(s, j))
-    {
-        n += 1;
-        let on = s.selected == Some(i);
-        rows = rows.child(
+fn rail(s: &State, width: f32, inset: f32) -> El {
+    let mut groups = col().w_full().gap(5.0);
+    let mut visible = 0;
+    for stage in Stage::ALL {
+        let count = s.desk.jobs.iter().filter(|j| j.stage == stage).count();
+        let current = s.filter == Some(stage);
+        let mut group = col().w_full().gap(2.0).child(
             row()
-                .key(format!("job-{i}"))
+                .key(format!("filter-{}", stage.label()))
                 .role("button")
-                .label(format!("{} at {}", j.title, j.company))
+                .label(format!("Filter {}, {count} roles", stage.label()))
                 .focusable(true)
                 .hit()
                 .w_full()
-                .h(67.0)
-                .px(9.0)
-                .gap(8.0)
+                .h(26.0)
+                .px(8.0)
+                .gap(7.0)
                 .center_y()
-                .radius(9.0)
-                .fill(if on { HOVER } else { Color::TRANSPARENT })
-                .border(
-                    1.0,
-                    if on {
-                        FOCUS.alpha(0.40)
-                    } else {
-                        Color::TRANSPARENT
-                    },
-                )
-                .on_press(move |s: &mut State| {
-                    s.persist_changed();
-                    s.select(i);
-                    s.tab = Tab::Overview;
-                })
-                .child(
+                .radius(4.0)
+                .hover_fill(HOVER)
+                .on_press(move |s: &mut State| s.set_filter((!current).then_some(stage)))
+                .child(el().size(6.0, 6.0).radius(3.0).fill(stage_tone(stage)))
+                .child(label(
+                    stage.label(),
+                    11.5,
+                    560.0,
+                    if current { INK } else { DIM },
+                ))
+                .child(spacer())
+                .child(label(count.to_string(), 11.0, 450.0, DIM)),
+        );
+        if s.filter.is_none_or(|f| f == stage) {
+            for (i, j) in s
+                .desk
+                .jobs
+                .iter()
+                .enumerate()
+                .filter(|(_, j)| j.stage == stage && matches(s, j))
+            {
+                visible += 1;
+                let on = s.screen == Screen::Workspace && s.selected == Some(i);
+                group = group.child(
                     row()
-                        .size(29.0, 29.0)
-                        .radius(8.0)
-                        .center()
-                        .fill(stage_tone(j.stage).alpha(0.15))
-                        .child(label(initial(&j.company), 13.0, 690.0, stage_tone(j.stage))),
-                )
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(label(j.title.clone(), 12.0, 650.0, INK).w_full().wrap())
-                        .child(label(j.company.clone(), 11.0, 450.0, DIM).w_full().wrap()),
-                ),
-        );
+                        .key(format!("job-{i}"))
+                        .role("button")
+                        .label(format!("{} at {}", j.title, j.company))
+                        .focusable(true)
+                        .hit()
+                        .w_full()
+                        .h(42.0)
+                        .pl(13.0)
+                        .pr(6.0)
+                        .gap(8.0)
+                        .center_y()
+                        .radius(6.0)
+                        .fill(if on {
+                            rgb(0xdedfdc)
+                        } else {
+                            Color::TRANSPARENT
+                        })
+                        .hover_fill(HOVER)
+                        .on_press(move |s: &mut State| {
+                            s.persist_changed();
+                            s.select(i);
+                            s.tab = Tab::Overview;
+                            s.screen = Screen::Workspace;
+                        })
+                        .child(icon(&FILE, 15.0, if on { INK } else { DIM }))
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .child(
+                                    label(&j.title, 12.5, if on { 590.0 } else { 480.0 }, INK)
+                                        .w_full()
+                                        .truncate(),
+                                )
+                                .child(label(&j.company, 11.0, 440.0, DIM).w_full().truncate()),
+                        ),
+                );
+            }
+        }
+        groups = groups.child(group);
     }
-    if n == 0 {
-        rows = rows.child(
-            col()
-                .gap(5.0)
-                .padding(12.0)
-                .child(label("No roles here", 13.0, 630.0, INK))
-                .child(paragraph("Add a role or choose another filter.", 12.0, DIM)),
-        );
+    if visible == 0 && !s.search.text.is_empty() {
+        groups = groups.child(paragraph("No matching roles.", 12.0, SOFT).px(8.0));
     }
     col()
-        .w(268.0)
+        .w(width)
         .h_full()
-        .padding(13.0)
-        .gap(12.0)
-        .fill(QUEUE)
+        .fill(RAIL.alpha(0.78))
+        .system_material(rune::SystemMaterial::Sidebar)
         .child(
             row()
                 .w_full()
+                .h(BAR)
+                .pl(inset + 10.0)
+                .gap(7.0)
                 .center_y()
-                .gap(8.0)
-                .child(label(
-                    s.filter.map_or("All roles", Stage::label),
-                    20.0,
-                    710.0,
-                    INK,
-                ))
-                .child(spacer())
-                .child(pill(n.to_string(), SOFT)),
+                .window_drag()
+                .child(icon(&STACK, 15.0, SOFT))
+                .child(label("ApplyDesk", 12.5, 590.0, INK)),
         )
-        .child(field(
-            "search",
-            "Find a role",
-            &s.search,
-            "Search title or company",
-            |s| &mut s.search,
-        ))
-        .child(rows.scroll(ScrollSpec::default()).grow(1.0).min_h(0.0))
+        .child(
+            col()
+                .w_full()
+                .px(9.0)
+                .gap(2.0)
+                .child(side_action("add-role", "Add role", &ADD, false, |s| {
+                    s.add_open = true;
+                    s.error = false;
+                }))
+                .child(side_action(
+                    "view-board",
+                    "Application board",
+                    &BOARD,
+                    s.screen == Screen::Board,
+                    |s| {
+                        s.persist_changed();
+                        s.screen = Screen::Board;
+                    },
+                ))
+                .child(side_action(
+                    "view-queue",
+                    "All roles",
+                    &FOLDER,
+                    s.screen == Screen::Workspace && s.filter.is_none(),
+                    |s| s.set_filter(None),
+                )),
+        )
+        .child(
+            col().w_full().px(10.0).py(9.0).child(
+                row()
+                    .h(30.0)
+                    .w_full()
+                    .px(7.0)
+                    .gap(6.0)
+                    .center_y()
+                    .radius(6.0)
+                    .fill(PANEL.alpha(0.63))
+                    .border(1.0, STROKE)
+                    .child(icon(&SEARCH, 14.0, DIM))
+                    .child(
+                        text_input(&s.search, TextStyle::new(12.0, 440.0))
+                            .key("search")
+                            .label("Find a role")
+                            .single_line()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .color(INK)
+                            .placeholder("Find a role", DIM)
+                            .on_edit(|s: &mut State| &mut s.search),
+                    )
+                    .child(label("⌘F", 10.0, 480.0, DIM)),
+            ),
+        )
+        .child(
+            groups
+                .px(8.0)
+                .scroll(ScrollSpec::default())
+                .grow(1.0)
+                .min_h(0.0),
+        )
+        .child(
+            col()
+                .w_full()
+                .px(9.0)
+                .py(10.0)
+                .gap(4.0)
+                .child(rule())
+                .child(side_action("profile", "Work profile", &FILE, false, |s| {
+                    s.profile_edit = Some(TextEdit::new(&s.evidence.text));
+                }))
+                .child(side_action(
+                    "account",
+                    "Provider accounts",
+                    &ACCOUNT,
+                    false,
+                    State::show_account,
+                ))
+                .children(s.demo.then(|| {
+                    side_action(
+                        "exit-demo",
+                        "Leave demo",
+                        &FOLDER,
+                        false,
+                        State::start_fresh,
+                    )
+                })),
+        )
 }
 
 fn date_value(v: &str) -> String {
@@ -918,64 +926,66 @@ fn date_value(v: &str) -> String {
     }
 }
 
-fn date_card(title: &str, value: &str) -> El {
-    col()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(5.0)
-        .padding(10.0)
-        .radius(9.0)
-        .fill(INSET)
-        .border(1.0, STROKE)
-        .child(label(title, 10.0, 620.0, DIM))
-        .child(label(date_value(value), 13.0, 650.0, INK))
-}
-
 fn overview(j: &Job, demo: bool) -> El {
-    let mut fields = col().gap(2.0).w_full();
-    for (i, q) in j.questions.iter().enumerate() {
-        fields = fields.child(
-            row()
-                .key(format!("question-{i}"))
-                .w_full()
-                .px(10.0)
-                .py(7.0)
-                .gap(9.0)
-                .center_y()
-                .fill(if i % 2 == 0 { INSET } else { PANEL })
-                .radius(6.0)
-                .child(paragraph(q.label.clone(), 12.0, INK).grow(1.0).min_w(0.0))
-                .child(pill(
-                    if q.required { "Required" } else { "Optional" },
-                    if q.required { FOCUS } else { DIM },
-                )),
-        );
+    let mut fields = col().w_full();
+    for (i, question) in j.questions.iter().enumerate() {
+        fields = fields
+            .child(
+                row()
+                    .key(format!("question-{i}"))
+                    .w_full()
+                    .min_h(36.0)
+                    .py(6.0)
+                    .gap(10.0)
+                    .center_y()
+                    .child(icon(&FILE, 14.0, DIM))
+                    .child(paragraph(&question.label, 13.0, INK).grow(1.0).min_w(0.0))
+                    .child(label(
+                        if question.required {
+                            "Required"
+                        } else {
+                            "Optional"
+                        },
+                        11.5,
+                        450.0,
+                        DIM,
+                    )),
+            )
+            .child(rule());
     }
     if j.questions.is_empty() {
         fields = fields.child(paragraph(
-            "No fields were imported. Open the employer form to check its requirements.",
-            12.0,
-            DIM,
+            "Open the employer form to check its requirements.",
+            13.0,
+            SOFT,
         ));
+    }
+    let mut dates = row().w_full().gap(18.0).flex_wrap();
+    for (title, value) in [
+        ("Published", &j.first_published),
+        ("Updated", &j.updated_at),
+        ("First seen", &j.first_seen),
+    ] {
+        dates = dates.child(
+            col()
+                .gap(4.0)
+                .grow(1.0)
+                .child(label(title, 12.0, 450.0, DIM))
+                .child(label(date_value(value), 13.0, 525.0, INK)),
+        );
     }
     col()
         .gap(13.0)
         .w_full()
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .child(date_card("First published", &j.first_published))
-                .child(date_card("Employer updated", &j.updated_at))
-                .child(date_card("First seen here", &j.first_seen)),
-        )
+        .child(dates)
+        .child(el().h(4.0))
         .child(
             col()
-                .gap(5.0)
-                .child(label("Application checklist", 16.0, 680.0, INK))
+                .gap(3.0)
+                .child(label("Application checklist", 17.0, 620.0, INK))
                 .child(paragraph(
                     if demo {
-                        "Example questions for a fictional role."
+                        "Example questions from this fictional posting."
                     } else {
                         "Check the live employer form before submitting."
                     },
@@ -991,7 +1001,7 @@ fn packet(s: &State) -> El {
     col()
         .gap(11.0)
         .w_full()
-        .child(label("Prepare your packet", 17.0, 700.0, INK))
+        .child(label("Application packet", 17.0, 700.0, INK))
         .child(paragraph(
             "Use examples from your own work. Your notes only leave this app if you share them.",
             13.0,
@@ -1015,6 +1025,7 @@ fn packet(s: &State) -> El {
             row()
                 .w_full()
                 .gap(8.0)
+                .flex_wrap()
                 .child(button(
                     "save-evidence",
                     "Save notes",
@@ -1042,7 +1053,7 @@ fn packet(s: &State) -> El {
         )
         .children((!s.demo && !connected).then(|| {
             paragraph(
-                "Optional: connect ChatGPT in the toolbar to draft inside ApplyDesk.",
+                "Connect ChatGPT in Provider accounts to draft inside ApplyDesk.",
                 11.0,
                 DIM,
             )
@@ -1052,7 +1063,7 @@ fn packet(s: &State) -> El {
 fn followup(s: &State) -> El {
     let draft = s.selected.and_then(|i| s.desk.follow_up_draft(i));
     col().gap(11.0).w_full()
-        .child(label("Keep the conversation in view", 17.0, 700.0, INK))
+        .child(label("Follow-up notes", 17.0, 700.0, INK))
         .child(paragraph("Record who you spoke with and the date or action you owe. This stays on this Mac and won’t send reminders or messages.", 13.0, SOFT))
         .child(note_field("contacts", "Contacts", &s.contacts,
             "Recruiter or hiring manager, contact details, context", |s| &mut s.contacts))
@@ -1068,35 +1079,62 @@ fn followup(s: &State) -> El {
 }
 
 fn status_bar(s: &State) -> El {
-    let tone = if s.error { ERROR } else { DIM };
     row()
-        .h(31.0)
+        .h(28.0)
         .w_full()
-        .px(15.0)
-        .gap(8.0)
+        .px(16.0)
+        .gap(7.0)
         .center_y()
-        .fill(RAIL)
         .child(
             el().size(5.0, 5.0)
                 .radius(2.5)
                 .fill(if s.error { ERROR } else { MINT }),
         )
-        .child(label(s.notice.clone(), 11.0, 540.0, tone).w_full().wrap())
+        .child(
+            label(&s.notice, 11.0, 440.0, if s.error { ERROR } else { DIM })
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
 }
 
-fn inspector(s: &State) -> El {
+fn inspector(s: &State, width: f32) -> El {
     let job = s
         .selected
         .and_then(|i| s.desk.jobs.get(i))
         .filter(|j| matches(s, j));
     let Some(j) = job else {
-        return col().grow(1.0).min_w(0.0).h_full().center().fill(PANEL)
-            .child(col().w(370.0).gap(10.0).padding(22.0)
-                .child(label("Your search starts here", 23.0, 720.0, INK))
-                .child(paragraph("Paste a Greenhouse job link to check what the employer asks for, or add any other listing manually.", 14.0, SOFT))
-                .child(row().child(button("empty-add", "Add your first role", true, |s| s.add_open = true))));
+        let empty = s.desk.jobs.is_empty();
+        return col().grow(1.0).min_h(0.0).w_full().center().child(
+            col()
+                .w(width.min(390.0))
+                .gap(12.0)
+                .child(icon(&FOLDER, 30.0, DIM))
+                .child(label(
+                    if empty {
+                        "Add your first role"
+                    } else {
+                        "No role selected"
+                    },
+                    24.0,
+                    590.0,
+                    INK,
+                ))
+                .child(paragraph(
+                    if empty {
+                        "Start with a Greenhouse job link, or enter a posting from another site."
+                    } else {
+                        "Select a role in the sidebar or change your search."
+                    },
+                    14.0,
+                    SOFT,
+                ))
+                .children(empty.then(|| {
+                    row().child(button("empty-add", "Add role", true, |s| s.add_open = true))
+                })),
+        );
     };
-    let mut stages = row().w_full().gap(5.0).center_y();
+    let mut stages = row().gap(3.0).center_y().flex_wrap();
     for stage in Stage::ALL {
         stages = stages.child(active_choice(
             format!("stage-{}", stage.label()),
@@ -1105,7 +1143,7 @@ fn inspector(s: &State) -> El {
             move |s| s.choose_stage(stage),
         ));
     }
-    let mut tabs = row().w_full().gap(4.0);
+    let mut tabs = row().gap(3.0);
     for (tab, title) in [
         (Tab::Overview, "Overview"),
         (Tab::Packet, "Packet"),
@@ -1118,65 +1156,97 @@ fn inspector(s: &State) -> El {
             move |s| s.tab = tab,
         ));
     }
-    let mut header = row()
-        .w_full()
-        .gap(10.0)
-        .center_y()
-        .child(
-            row()
-                .size(36.0, 36.0)
-                .center()
-                .radius(10.0)
-                .fill(FOCUS.alpha(0.14))
-                .border(1.0, FOCUS.alpha(0.24))
-                .child(label(initial(&j.company), 17.0, 690.0, FOCUS)),
-        )
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(label(j.company.clone(), 13.0, 620.0, SOFT).w_full().wrap())
-                .child(paragraph(j.location.clone(), 11.0, DIM)),
-        )
-        .child(pill(j.stage.label(), stage_tone(j.stage)));
-    if !s.demo {
-        let url = j.url.clone();
-        header = header.child(button(
-            "official",
-            "Employer posting ↗",
-            false,
-            move |s| s.visit(&url),
-        ));
-    }
     let body = match s.tab {
         Tab::Overview => overview(j, s.demo),
         Tab::Packet => packet(s),
         Tab::FollowUp => followup(s),
     };
-    col()
-        .grow(1.0)
-        .min_w(0.0)
-        .h_full()
-        .padding(17.0)
-        .gap(10.0)
-        .gradient(rgb(0x202333), PANEL)
-        .child(header)
-        .child(label(j.title.clone(), 27.0, 740.0, INK).w_full().wrap())
-        .child(stages)
+    let mut meta = row()
+        .gap(7.0)
+        .center_y()
+        .flex_wrap()
+        .child(label(&j.company, 14.0, 580.0, INK));
+    if !j.location.is_empty() {
+        meta = meta
+            .child(label("·", 13.0, 500.0, DIM))
+            .child(label(&j.location, 13.0, 450.0, SOFT).wrap());
+    }
+    let url = j.url.clone();
+    let document = col()
+        .w(width)
+        .gap(15.0)
+        .py(24.0)
+        .child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(icon(&FILE, 15.0, DIM))
+                .child(label("Role details", 12.0, 490.0, DIM))
+                .child(spacer())
+                .child(pill(j.stage.label(), stage_tone(j.stage))),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(7.0)
+                .child(label(&j.title, 28.0, 590.0, INK).w_full().wrap())
+                .child(meta),
+        )
+        .children((!s.demo).then(|| {
+            row().child(button(
+                "official",
+                "Employer posting ↗",
+                false,
+                move |s| s.visit(&url),
+            ))
+        }))
         .children(
             (!j.submitted_on.is_empty())
-                .then(|| label(format!("Submitted {}", j.submitted_on), 11.0, 560.0, MINT)),
+                .then(|| label(format!("Submitted {}", j.submitted_on), 12.0, 500.0, MINT)),
         )
         .child(rule())
         .child(tabs)
-        .child(body.scroll(ScrollSpec::default()).grow(1.0).min_h(0.0))
+        .child(body);
+    let dock = row()
+        .w(width)
+        .px(10.0)
+        .py(6.0)
+        .gap(7.0)
+        .center_y()
+        .flex_wrap()
+        .radius(11.0)
+        .fill(PANEL)
+        .border(1.0, STROKE)
+        .shadow(2.0, 7.0, Color::BLACK.alpha(0.06))
+        .child(label("Stage", 12.0, 520.0, SOFT))
+        .child(stages)
+        .child(spacer());
+    col()
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .items_center()
+        .child(
+            col()
+                .w_full()
+                .items_center()
+                .child(document)
+                .scroll(ScrollSpec::default())
+                .grow(1.0)
+                .min_h(0.0),
+        )
+        .child(dock)
 }
 
-fn board(s: &State) -> El {
-    let mut columns = row().w_full().grow(1.0).min_h(0.0).gap(8.0);
+fn board(s: &State, width: f32) -> El {
+    let compact = width < 710.0;
+    let mut columns = if compact {
+        col().w_full().gap(14.0)
+    } else {
+        row().w_full().gap(10.0).grow(1.0).min_h(0.0)
+    };
     for stage in Stage::ALL {
-        let mut cards = col().gap(6.0).w_full();
+        let mut cards = col().w_full().gap(6.0);
         let mut count = 0;
         for (i, j) in s
             .desk
@@ -1194,146 +1264,186 @@ fn board(s: &State) -> El {
                     .focusable(true)
                     .hit()
                     .w_full()
-                    .min_h(63.0)
-                    .padding(8.0)
-                    .gap(3.0)
-                    .radius(8.0)
-                    .fill(QUEUE)
+                    .padding(11.0)
+                    .gap(5.0)
+                    .radius(7.0)
+                    .fill(PANEL)
                     .border(1.0, STROKE)
+                    .hover_fill(INSET)
                     .on_press(move |s: &mut State| {
+                        s.persist_changed();
                         s.filter = None;
                         s.search.clear();
                         s.select(i);
                         s.tab = Tab::Overview;
                         s.screen = Screen::Workspace;
                     })
-                    .child(label(j.title.clone(), 12.0, 630.0, INK).w_full().wrap())
-                    .child(paragraph(j.company.clone(), 11.0, DIM))
-                    .children(
-                        (!j.follow_up.is_empty())
-                            .then(|| label("Follow-up noted", 10.0, 580.0, MINT)),
-                    ),
+                    .child(label(&j.company, 11.5, 475.0, DIM).w_full().wrap())
+                    .child(label(&j.title, 13.0, 575.0, INK).w_full().wrap())
+                    .children((!j.follow_up.is_empty()).then(|| {
+                        row()
+                            .gap(5.0)
+                            .center_y()
+                            .child(icon(&MAIL, 12.0, MINT))
+                            .child(label("Follow-up", 11.0, 480.0, MINT))
+                    })),
             );
         }
         if count == 0 {
-            cards = cards.child(paragraph("No roles", 11.0, DIM));
+            cards = cards.child(label("No roles", 12.0, 450.0, DIM).px(4.0));
         }
-        columns = columns.child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
+        let lane = col()
+            .gap(9.0)
+            .min_w(0.0)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(6.0)
+                    .child(pill(stage.label(), stage_tone(stage)))
+                    .child(spacer())
+                    .child(label(count.to_string(), 12.0, 475.0, DIM)),
+            )
+            .child(rule());
+        columns = columns.child(if compact {
+            lane.w_full().child(cards)
+        } else {
+            lane.grow(1.0)
                 .h_full()
-                .padding(7.0)
-                .gap(9.0)
-                .fill(INSET)
-                .border(1.0, STROKE)
-                .radius(10.0)
-                .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(5.0)
-                        .child(el().size(6.0, 6.0).radius(3.0).fill(stage_tone(stage)))
-                        .child(label(stage.label(), 12.0, 660.0, INK))
-                        .child(spacer())
-                        .child(label(count.to_string(), 11.0, 570.0, stage_tone(stage))),
-                )
-                .child(cards.scroll(ScrollSpec::default()).grow(1.0).min_h(0.0)),
-        );
+                .child(cards.scroll(ScrollSpec::default()).grow(1.0).min_h(0.0))
+        });
     }
     col()
+        .w_full()
         .grow(1.0)
-        .min_w(0.0)
-        .h_full()
-        .padding(14.0)
-        .gap(8.0)
-        .fill(PANEL)
-        .child(label("Application board", 23.0, 730.0, INK))
-        .child(paragraph(
-            "Open a card to move it or log your follow-up. Mark Applied only after you submit.",
-            12.0,
-            SOFT,
-        ))
-        .child(columns)
+        .min_h(0.0)
+        .padding(20.0)
+        .gap(17.0)
+        .child(
+            col()
+                .gap(5.0)
+                .child(label("Application board", 25.0, 590.0, INK))
+                .child(paragraph(
+                    "Open a role to review its packet or change its stage.",
+                    13.0,
+                    SOFT,
+                )),
+        )
+        .child(if compact {
+            columns.scroll(ScrollSpec::default()).grow(1.0).min_h(0.0)
+        } else {
+            columns
+        })
 }
 
-fn onboarding() -> El {
-    let step = |number: &str, title: &str, body: &str| {
+fn onboarding(width: f32, inset: f32) -> El {
+    let step = |shape: &'static rune::Icon, title: &str, description: &str| {
         row()
             .w_full()
-            .gap(10.0)
+            .gap(12.0)
             .center_y()
             .child(
                 row()
-                    .size(24.0, 24.0)
-                    .radius(8.0)
+                    .size(31.0, 31.0)
                     .center()
-                    .fill(FOCUS.alpha(0.17))
-                    .child(label(number, 11.0, 680.0, FOCUS)),
+                    .radius(8.0)
+                    .fill(INSET)
+                    .border(1.0, STROKE)
+                    .child(icon(shape, 17.0, SOFT)),
             )
             .child(
                 col()
+                    .gap(2.0)
                     .grow(1.0)
                     .min_w(0.0)
-                    .gap(1.0)
-                    .child(label(title, 13.0, 650.0, INK))
-                    .child(paragraph(body, 12.0, SOFT)),
+                    .child(label(title, 13.0, 560.0, INK))
+                    .child(paragraph(description, 12.5, SOFT)),
             )
     };
-    col().w_full().h_full().center().fill(BG).child(
-        col()
-            .w(482.0)
-            .padding(26.0)
-            .gap(15.0)
-            .radius(15.0)
-            .fill(PANEL)
-            .border(1.0, STROKE)
-            .child(pill("LOCAL WORKSPACE", MINT))
-            .child(label("Welcome to ApplyDesk", 30.0, 760.0, INK))
-            .child(paragraph(
-                "A place to prepare good applications and keep track of what you actually send.",
-                15.0,
-                SOFT,
-            ))
-            .child(rule())
-            .child(step(
-                "1",
-                "Find a role",
-                "Import a public Greenhouse URL or add any role manually.",
-            ))
-            .child(step(
-                "2",
-                "Prepare what you need",
-                "Review the employer’s questions and collect your own evidence.",
-            ))
-            .child(step(
-                "3",
-                "Apply yourself",
-                "Submit on the employer’s site, then move the card to Applied.",
-            ))
-            .child(
-                row()
-                    .gap(8.0)
-                    .child(button(
-                        "start-fresh",
-                        "Start fresh",
-                        true,
-                        State::start_fresh,
-                    ))
-                    .child(button(
-                        "open-demo",
-                        "Try fictional demo",
-                        false,
-                        State::start_demo,
-                    )),
-            ),
-    )
+    let page = col()
+        .w((width - 64.0).min(465.0))
+        .gap(17.0)
+        .child(
+            row()
+                .size(48.0, 48.0)
+                .center()
+                .radius(13.0)
+                .fill(PANEL)
+                .border(1.0, STROKE)
+                .shadow(2.0, 6.0, Color::BLACK.alpha(0.08))
+                .child(icon(&STACK, 28.0, INK)),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(7.0)
+                .child(label("Welcome to ApplyDesk", 30.0, 590.0, INK))
+                .child(paragraph(
+                    "Keep the posting, your evidence and your next follow-up together on this Mac.",
+                    15.0,
+                    SOFT,
+                )),
+        )
+        .child(rule())
+        .child(step(
+            &FOLDER,
+            "Save a role",
+            "Import a Greenhouse posting or enter any listing manually.",
+        ))
+        .child(step(
+            &FILE,
+            "Prepare your packet",
+            "Review the employer’s questions and write down examples.",
+        ))
+        .child(step(
+            &BOARD,
+            "Track your application",
+            "Submit on the employer’s site, then move the role to Applied.",
+        ))
+        .child(rule())
+        .child(
+            row()
+                .gap(8.0)
+                .child(button(
+                    "start-fresh",
+                    "Start fresh",
+                    true,
+                    State::start_fresh,
+                ))
+                .child(button(
+                    "open-demo",
+                    "Try fictional demo",
+                    false,
+                    State::start_demo,
+                )),
+        )
+        .child(paragraph(
+            "No account required. You can connect a drafting provider later.",
+            12.0,
+            DIM,
+        ));
+    col()
+        .w_full()
+        .h_full()
+        .fill(BG)
+        .child(
+            row()
+                .w_full()
+                .h(BAR)
+                .pl(inset + 10.0)
+                .gap(7.0)
+                .center_y()
+                .window_drag()
+                .child(icon(&STACK, 15.0, SOFT))
+                .child(label("ApplyDesk", 12.5, 590.0, INK)),
+        )
+        .child(col().w_full().grow(1.0).min_h(0.0).center().child(page))
 }
 
 fn scrim(key: &'static str, card: El) -> El {
     el().key(key)
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(Color::BLACK.alpha(0.55))
+        .fill(Color::BLACK.alpha(0.20))
         .center()
         .child(card)
 }
@@ -1348,6 +1458,7 @@ fn modal(key: &'static str, w: f32, escape: impl Fn(&mut State) + 'static) -> El
         .radius(13.0)
         .fill(PANEL)
         .border(1.0, STROKE)
+        .shadow(12.0, 36.0, Color::BLACK.alpha(0.13))
 }
 
 fn dialog(s: &State) -> El {
@@ -1500,7 +1611,53 @@ fn dialog(s: &State) -> El {
     scrim("add-scrim", card)
 }
 
+fn profile_dialog(edit: &TextEdit) -> El {
+    let card = modal("profile-dialog", 460.0, |s| s.profile_edit = None)
+        .child(label("Work profile", 22.0, 600.0, INK))
+        .child(paragraph(
+            "Paste a résumé excerpt or a few lines about your work. This evidence is available in each role’s packet.",
+            13.0, SOFT,
+        ))
+        .child(note_field(
+            "profile-evidence", "Experience", edit, "What you built, your role and the result",
+            |s| s.profile_edit.as_mut().expect("profile field requires an open dialog"),
+        ));
+    let actions = row()
+        .gap(8.0)
+        .child(spacer())
+        .child(button("cancel-profile", "Cancel", false, |s| {
+            s.profile_edit = None
+        }))
+        .child(button("save-profile", "Save profile", true, |s| {
+            if let Some(edit) = s.profile_edit.take() {
+                s.evidence = edit;
+                s.save_evidence();
+            }
+        }));
+    scrim("profile-scrim", card.child(actions))
+}
+
 fn account_dialog(s: &State) -> El {
+    if s.demo {
+        let card = modal("account-dialog", 420.0, |s| s.account_open = false)
+            .child(label("Provider accounts", 22.0, 600.0, INK))
+            .child(paragraph(
+                "Connect a drafting account in your own workspace. You can explore the fictional roles without signing in.",
+                14.0, SOFT,
+            ));
+        let actions = row()
+            .gap(8.0)
+            .child(button("close-account", "Done", false, |s| {
+                s.account_open = false
+            }))
+            .child(button(
+                "return-to-workspace",
+                "Back to your workspace",
+                true,
+                State::start_fresh,
+            ));
+        return scrim("account-scrim", card.child(actions));
+    }
     let mut card = modal("account-dialog", 420.0, |s| s.account_open = false)
         .child(label("ChatGPT connection", 23.0, 710.0, INK))
         .child(paragraph("Optional. Connect an eligible ChatGPT plan to draft from a packet you explicitly review and send. ApplyDesk works without an account.", 13.0, SOFT));
@@ -1612,68 +1769,70 @@ fn draft_dialog(s: &State) -> El {
     )
 }
 
-fn view(s: &State, _: &mut Cx<State>) -> El {
+fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let window = cx.window_size().0;
+    let inset = cx.chrome_insets().leading;
+    cx.focus_ring(2.0, 1.0, rgb(0x286a93));
     if s.onboarding {
-        return onboarding();
+        return onboarding(window, inset);
     }
-    let main = match s.screen {
-        Screen::Workspace => row()
-            .grow(1.0)
-            .min_w(0.0)
-            .h_full()
-            .gap(1.0)
-            .fill(STROKE)
-            .child(queue(s))
-            .child(inspector(s)),
-        Screen::Board => board(s),
+    let sidebar = (window * 0.205).clamp(186.0, 254.0);
+    let available = window - sidebar - 1.0;
+    let document_width = (available - 44.0).min(648.0);
+    let workspace = s.screen == Screen::Workspace;
+    let title = if workspace {
+        s.selected
+            .and_then(|i| s.desk.jobs.get(i))
+            .filter(|j| matches(s, j))
+            .map_or("All roles", |j| &j.title)
+    } else {
+        "Application board"
     };
-    let mut root = col()
+    let bar = row()
+        .w_full()
+        .h(BAR)
+        .px(15.0)
+        .gap(7.0)
+        .center_y()
+        .window_drag()
+        .child(icon(if workspace { &FILE } else { &BOARD }, 15.0, DIM))
+        .child(
+            label(title, 12.5, 510.0, INK)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .children(
+            s.demo
+                .then(|| label("Fictional workspace", 11.5, 450.0, DIM)),
+        );
+    let main = if workspace {
+        inspector(s, document_width).key("role-document")
+    } else {
+        board(s, available).key("board-lanes")
+    };
+    let mut root = row()
+        .instant_changes()
+        .instant_entrances()
         .w_full()
         .h_full()
-        .fill(BG)
+        .child(rail(s, sidebar, inset))
+        .child(el().w(1.0).h_full().fill(STROKE))
         .child(
-            row()
-                .w_full()
-                .h(47.0)
-                .center_y()
-                .px(15.0)
-                .gap(9.0)
-                .fill(BG)
-                .child(label("Workspace", 13.0, 660.0, INK))
-                .child(label("/", 12.0, 500.0, DIM))
-                .child(label(
-                    if s.screen == Screen::Board {
-                        "Board"
-                    } else {
-                        "Queue"
-                    },
-                    13.0,
-                    540.0,
-                    SOFT,
-                ))
-                .child(spacer())
-                .children(s.demo.then(|| pill("FICTIONAL DEMO", MINT)))
-                .children(
-                    (!s.demo).then(|| button("account", "ChatGPT", false, State::show_account)),
-                )
-                .child(button("add-role", "+ Add role", true, |s| {
-                    s.add_open = true;
-                    s.error = false;
-                })),
-        )
-        .child(rule())
-        .child(
-            row()
-                .w_full()
+            col()
                 .grow(1.0)
-                .min_h(0.0)
-                .gap(1.0)
-                .fill(STROKE)
-                .child(rail(s))
-                .child(main),
-        )
-        .child(rule())
-        .child(status_bar(s));
+                .min_w(0.0)
+                .h_full()
+                .fill(BG)
+                .child(bar)
+                .child(rule())
+                .child(main)
+                .child(status_bar(s)),
+        );
+
+    if let Some(edit) = &s.profile_edit {
+        root = root.child(profile_dialog(edit));
+    }
     if s.add_open {
         root = root.child(dialog(s));
     }
@@ -1685,7 +1844,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
     }
     if s.confirm_applied {
         root = root.child(el().key("confirm-scrim").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.55)).center()
+            .fill(Color::BLACK.alpha(0.20)).center()
             .child(col().key("confirm-dialog").modal(true, |s: &mut State| s.confirm_applied = false)
                 .w(390.0).padding(20.0).gap(11.0).radius(13.0).fill(PANEL).border(1.0, STROKE)
                 .child(label("Did you submit it?", 20.0, 700.0, INK))
@@ -1706,11 +1865,49 @@ fn init() -> State {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--font-license") {
+        print!("{FONT_LICENSE}");
+        return;
+    }
+    rune::prewarm_gpu();
     rune::set_app_id("dev.applydesk.desktop");
+    application(init).run();
+}
+
+fn shortcuts(s: &mut State, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if s.onboarding
+        || s.add_open
+        || s.account_open
+        || s.confirm_applied
+        || s.profile_edit.is_some()
+        || s.draft_preview.is_some()
+        || s.draft_output.is_some()
+        || key.mods.shift
+        || key.mods.alt
+    {
+        return false;
+    }
+    if key.is_command('f') {
+        tx.focus("search", true);
+    } else if key.is_command('n') {
+        s.add_open = true;
+        s.error = false;
+    } else {
+        return false;
+    }
+    true
+}
+
+fn application(start: fn() -> State) -> rune::App<State> {
     rune::App::new(AppSpec::<State> {
-        min_size: Some((1000.0, 660.0)),
+        min_size: Some((740.0, 590.0)),
+        fonts: &[include_bytes!(
+            "../assets/fonts/allo/AlloVariableFriendly.ttf"
+        )],
+        families: ("Allo Variable Friendly", "ui-monospace"),
         setup: Some(|s, wake| s.waker = Some(wake)),
         poll: Some(poll),
+        on_key: Some(shortcuts),
         scenes: &[
             ("demo", |s| *s = State::preview()),
             ("board", |s| {
@@ -1721,15 +1918,23 @@ fn main() {
                 *s = State::preview();
                 s.tab = Tab::Packet;
             }),
+            ("followup", |s| {
+                *s = State::preview();
+                s.tab = Tab::FollowUp;
+            }),
             ("onboarding", |s| {
                 *s = State::from_desk(Desk::default());
                 s.onboarding = true;
             }),
         ],
-        ..AppSpec::new("ApplyDesk", SIZE, init, view)
+        ..AppSpec::new("ApplyDesk", SIZE, start, view)
     })
-    .color_scheme(rune::ColorScheme::Dark)
-    .run();
+    .titlebar(rune::Titlebar::new(BAR).traffic_lights(13.0, 14.0))
+    .window_options(rune::WindowOptions {
+        transparent: true,
+        ..Default::default()
+    })
+    .color_scheme(rune::ColorScheme::Light)
 }
 
 #[cfg(test)]
@@ -1745,6 +1950,77 @@ mod tests {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn narrow_workspace_profile_and_keyboard() {
+        let mut rt = application(State::preview).headless_runtime(
+            (740.0, 590.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        click(&mut rt, "profile");
+        paste(&mut rt, "profile-evidence", " Example result");
+        click(&mut rt, "save-profile");
+        assert!(rt.state.desk.evidence.contains(" Example result"));
+        click(&mut rt, "account");
+        assert!(rt.find("close-account").is_some() && rt.state.pending.is_none());
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: Default::default(),
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.account_open);
+        click(&mut rt, "view-board");
+        assert!(rt.state.screen == Screen::Board);
+        click(&mut rt, "board-job-0");
+        assert!(rt.state.screen == Screen::Workspace);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Command('n'),
+            mods: rune::Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.add_open);
+    }
+
+    #[test]
+    #[ignore = "Run in release mode to measure input-to-layout CPU time on the target machine"]
+    fn measure_workspace_navigation() {
+        let mut rt = application(State::preview).headless_runtime(
+            SIZE,
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        let mut elapsed = Vec::new();
+        for _ in 0..30 {
+            for (key, expected) in [
+                ("view-board", Screen::Board),
+                ("board-job-0", Screen::Workspace),
+            ] {
+                let (x, y) = rt.find(key).expect("visible navigation target");
+                let start = std::time::Instant::now();
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(1.0 / 60.0);
+                elapsed.push(start.elapsed().as_secs_f64() * 1000.0);
+                assert!(rt.state.screen == expected);
+            }
+        }
+        elapsed.sort_by(f64::total_cmp);
+        eprintln!(
+            "60 pointer-to-committed-layout transitions: median {:.2} ms, p95 {:.2} ms, max {:.2} ms",
+            (elapsed[29] + elapsed[30]) / 2.0,
+            elapsed[56],
+            elapsed[59]
+        );
     }
 
     #[test]
