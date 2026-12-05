@@ -8,8 +8,9 @@ mod resume_import;
 
 use model::discovery::{
     DiscoveryResults, LocationMatch, PAGE_SIZE, discover_starters, import_discovered,
+    import_posting_url,
 };
-use model::{Desk, Job, Stage, import_greenhouse, open_job};
+use model::{Desk, Job, Stage, open_job};
 use rune::{
     AppSpec, Color, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx, Waker, col, el, row, text,
     text_input,
@@ -352,7 +353,7 @@ impl State {
 
     fn begin_import(&mut self, url: String) {
         self.run_in_background("Reading the employer’s public job board…", move || {
-            TaskResult::Import(import_greenhouse(&url))
+            TaskResult::Import(import_posting_url(&url))
         });
     }
 
@@ -383,7 +384,7 @@ impl State {
         } else {
             let url = self.url.text.trim().to_owned();
             if url.is_empty() {
-                self.show_error("Paste an employer’s Greenhouse posting URL.");
+                self.show_error("Paste a Greenhouse or Ashby posting URL.");
                 return;
             }
             self.begin_import(url);
@@ -1379,6 +1380,7 @@ fn inspector(s: &State, width: f32) -> El {
             .child(label(&j.location, 13.0, 450.0, SOFT).wrap());
     }
     let url = j.url.clone();
+    let apply_url = j.apply_url.clone();
     let document = col()
         .w(width)
         .gap(15.0)
@@ -1400,12 +1402,23 @@ fn inspector(s: &State, width: f32) -> El {
                 .child(meta),
         )
         .children((!s.demo).then(|| {
-            row().child(button(
-                "official",
-                "Employer posting ↗",
-                false,
-                move |s| s.visit(&url),
-            ))
+            row()
+                .gap(8.0)
+                .flex_wrap()
+                .child(button(
+                    "official",
+                    "Employer posting ↗",
+                    false,
+                    move |s| s.visit(&url),
+                ))
+                .children((!apply_url.is_empty()).then(|| {
+                    button(
+                        "application-form",
+                        "Application form ↗",
+                        false,
+                        move |s| s.visit(&apply_url),
+                    )
+                }))
         }))
         .children(
             (!j.submitted_on.is_empty())
@@ -1683,7 +1696,7 @@ fn dialog(s: &State) -> El {
             .gap(6.0)
             .child(active_choice(
                 "import-mode",
-                "Greenhouse URL",
+                "Posting link",
                 !s.manual && !s.discover,
                 |s| {
                     if s.pending.is_none() {
@@ -1715,7 +1728,7 @@ fn dialog(s: &State) -> El {
             if s.manual {
                 "https://company.example/careers/role"
             } else {
-                "https://job-boards.greenhouse.io/company/jobs/…"
+                "Greenhouse or Ashby job URL"
             },
             |s| &mut s.url,
         )

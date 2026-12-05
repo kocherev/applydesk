@@ -125,6 +125,16 @@ pub(super) fn key_from_url(url: &str) -> Result<JobKey, String> {
     })
 }
 
+/// Accept an exact ATS-hosted URL. Employer vanity URLs use search or manual entry.
+pub fn import_posting_url(url: &str) -> Result<Job, String> {
+    let key = key_from_url(url)
+        .map_err(|_| "Use a Greenhouse or Ashby posting link, or choose Manual.".to_string())?;
+    match key {
+        JobKey::Greenhouse { .. } => super::import_greenhouse(url),
+        JobKey::Ashby { .. } => import_discovered(&key.to_string()),
+    }
+}
+
 /// Resolve the canonical Job.id from a search result. Employer display URLs may be custom.
 /// The Ashby public API provides a list, so re-read it to confirm the selected ID is still listed.
 pub fn import_discovered(canonical_job_id: &str) -> Result<Job, String> {
@@ -446,9 +456,18 @@ impl Starter {
     }
 }
 
-const STARTERS: [Starter; 2] = [Starter::Greenhouse("figma"), Starter::Ashby("linear")];
+const STARTERS: [Starter; 8] = [
+    Starter::Greenhouse("figma"),
+    Starter::Greenhouse("stripe"),
+    Starter::Greenhouse("datadog"),
+    Starter::Greenhouse("cloudflare"),
+    Starter::Greenhouse("duolingo"),
+    Starter::Ashby("linear"),
+    Starter::Ashby("notion"),
+    Starter::Ashby("ramp"),
+];
 
-/// Search the two verified starter employers. No role, location or profile is sent.
+/// Search the curated employer boards. No role, location or profile is sent.
 pub fn discover_starters(role: &str, location: &str) -> Result<DiscoveryResults, String> {
     let role = words(role);
     let location = words(location);
@@ -466,10 +485,10 @@ pub fn discover_starters(role: &str, location: &str) -> Result<DiscoveryResults,
     collect_results(&role, &location, boards)
 }
 
-fn collect_results(
+fn collect_results<const N: usize>(
     role: &str,
     location: &str,
-    boards: [(&str, Result<Vec<Job>, String>); 2],
+    boards: [(&str, Result<Vec<Job>, String>); N],
 ) -> Result<DiscoveryResults, String> {
     let mut hits = Vec::new();
     let mut seen = HashSet::new();
@@ -492,7 +511,7 @@ fn collect_results(
             Err(error) => source_errors.push(format!("{board}: {error}")),
         }
     }
-    if source_errors.len() == STARTERS.len() {
+    if source_errors.len() == N {
         return Err(source_errors.join("\n"));
     }
     hits.sort_by(|a, b| {

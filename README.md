@@ -17,7 +17,7 @@ This preview has an ad hoc signature. macOS may block it because Apple has not n
 ## Your first application
 
 1. Choose **Start fresh** to keep your own applications on this Mac. **Try fictional demo** lets you explore a sample board. Changes in the demo are temporary.
-2. Choose **Find roles** and enter a title and location. Discovery searches a small set of public employer boards, not the whole job market. You can also paste a Greenhouse job link or use **Manual** for any posting.
+2. Choose **Find roles** and enter a title and location. Discovery checks eight public employer boards: Cloudflare, Datadog, Duolingo, Figma, Linear, Notion, Ramp and Stripe. It is not a market-wide search. You can also paste a Greenhouse or Ashby job link or use **Manual** for any posting.
 3. Open **Work profile** to add a résumé. Choose a PDF, paste text, or save a LinkedIn URL and enter a few facts about your work. The app does not read your LinkedIn history from a URL. You can skip this and still track jobs.
 4. In **Packet**, review the employer’s questions and evidence you want to use. Copy it yourself or connect a provider and approve one draft request.
 5. Apply on the employer’s site yourself. Mark **Applied** once you've submitted. Save follow-up notes and record outcomes on the same role.
