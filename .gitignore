@@ -1,0 +1,9 @@
+/target/
+/private/
+.DS_Store
+.env
+.env.*
+desk.json
+*.tmp
+chatgpt-auth.json
+/dist/
