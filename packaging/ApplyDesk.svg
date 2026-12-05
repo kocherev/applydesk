@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x2=".72" y2="1">
+      <stop stop-color="#484462"/><stop offset=".58" stop-color="#29293d"/><stop offset="1" stop-color="#1a1b29"/>
+    </linearGradient>
+    <linearGradient id="front" x1=".1" x2=".85" y2="1">
+      <stop stop-color="#d6d5ff"/><stop offset=".55" stop-color="#aaa5ee"/><stop offset="1" stop-color="#8986d7"/>
+    </linearGradient>
+  </defs>
+  <rect x="80" y="80" width="864" height="864" rx="199" fill="url(#tile)" stroke="#5c596e" stroke-width="6"/>
+  <!-- A paper packet resting in an open document folder. -->
+  <path d="M235 387q0-48 48-48h130l58 47h267q45 0 45 47v281H235z" fill="#77729b"/>
+  <g transform="rotate(-7 515 466)">
+    <rect x="337" y="259" width="346" height="427" rx="26" fill="#f4f3ff"/>
+    <rect x="381" y="321" width="149" height="23" rx="11" fill="#77738e"/>
+    <rect x="381" y="375" width="252" height="17" rx="8" fill="#c8c5d7"/>
+  </g>
+  <path d="M221 504q-3-27 25-27h528q31 0 27 31l-25 194q-5 44-51 44H298q-44 0-50-42z" fill="url(#front)"/>
+  <path d="m449 606 42 42 84-89" fill="none" stroke="#38364f" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
