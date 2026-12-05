@@ -49,7 +49,13 @@ def check_archive(archive, scratch):
     demo = launch("open-demo", "view-board", "board-job-0", "tab-Packet")
     assert "copy-packet" in demo and not desk.exists(), "Demo must leave the local workspace empty"
 
-    packet = launch("start-fresh", "empty-add", "manual-mode",
+    started = launch("start-fresh")
+    assert "empty-add" in started and "empty-profile" in started
+    reopened = launch()
+    assert "empty-add" in reopened and "start-fresh" not in reopened
+    assert json.loads(desk.read_text())["onboarded"] is True
+
+    packet = launch("empty-add", "manual-mode",
                     ("role-url", "https://example.org/jobs/42"),
                     ("manual-company", "Example Studio"), ("manual-title", "Support engineer"),
                     "confirm-add", "tab-Packet", ("evidence", "Wrote six help articles"),
@@ -71,6 +77,10 @@ def check_archive(archive, scratch):
            "save-followup")
     job, = json.loads(desk.read_text())["jobs"]
     assert job["stage"] == "Applied" and job["submitted_on"]
+    launch("outcome-Offer", "outcome-Accepted offer")
+    job, = json.loads(desk.read_text())["jobs"]
+    assert job["stage"] == "Applied" and job["outcome"] == "Accepted"
+    launch("outcome-Open")
     follow_up = launch("tab-Follow-up", "copy-follow-up")
     for value in ["Sam (fictional)", "Thursday - send work sample", "copy-follow-up"]:
         assert value in follow_up, f"Follow-up after relaunch is missing {value!r}"
