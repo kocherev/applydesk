@@ -6,7 +6,7 @@ A role you found, a packet that's ready, and an application you actually sent ar
 
 ![ApplyDesk application queue with fictional roles](docs/images/queue.png)
 
-[See the Kanban board](docs/images/board.png).
+[See the application board](docs/images/board.png) · [See first-run setup](docs/images/first-run.png).
 
 ## Get ApplyDesk
 
