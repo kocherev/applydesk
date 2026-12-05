@@ -10,16 +10,17 @@ A role you found, a packet that's ready, and an application you actually sent ar
 
 ## Get ApplyDesk
 
-The [v0.1.0 release](https://github.com/kocherev/applydesk/releases/tag/v0.1.0) has a preview ZIP for Macs with Apple silicon. In **Apple menu → About This Mac**, look for an Apple chip. Download the macOS arm64 ZIP under **Assets**, double-click it in Finder, then drag **ApplyDesk** to **Applications**.
+The previous [v0.1.0 release](https://github.com/kocherev/applydesk/releases/tag/v0.1.0) has a preview ZIP for Macs with Apple silicon. It does not include the features described on this development branch. In **Apple menu → About This Mac**, look for an Apple chip. Download the macOS arm64 ZIP under **Assets**, double-click it in Finder, then drag **ApplyDesk** to **Applications**.
 
 This preview has an ad hoc signature. macOS may block it because Apple has not notarized it. If that happens, keep the usual security settings and use the source build below, or wait for a release marked **notarized**.
 
 ## Your first application
 
 1. Choose **Start fresh** to keep your own applications on this Mac. **Try fictional demo** lets you explore a sample board. Changes in the demo are temporary.
-2. Choose **Add a role**. Search a public Greenhouse board, paste an exact Greenhouse job URL, or choose **Manual** and enter the employer, title and listing URL.
-3. Open **Packet**. Add confirmed experience from your résumé or profile and any questions specific to the role. Choose **Copy packet** and review it in your editor. You can do this without an account.
-4. Apply on the employer’s site yourself. After submitting, choose **Applied** and confirm. In **Follow-up**, save a contact and your next action. You can copy a draft and send it yourself when ready.
+2. Choose **Find roles** and enter a title and location. Discovery searches a small set of public employer boards, not the whole job market. You can also paste a Greenhouse job link or use **Manual** for any posting.
+3. Open **Work profile** to add a résumé. Choose a PDF, paste text, or save a LinkedIn URL and enter a few facts about your work. The app does not read your LinkedIn history from a URL. You can skip this and still track jobs.
+4. In **Packet**, review the employer’s questions and evidence you want to use. Copy it yourself or connect a provider and approve one draft request.
+5. Apply on the employer’s site yourself. Mark **Applied** once you've submitted. Save follow-up notes and record outcomes on the same role.
 
 ## Build from source
 
@@ -33,13 +34,13 @@ cargo run --locked
 
 ## What stays on this Mac
 
-Your board and notes are stored in `~/Library/Application Support/ApplyDesk/desk.json`. This is a local JSON file, not an encrypted vault. Public Greenhouse lookups send the employer and job identifiers, not your profile. ApplyDesk does not fill or submit employer forms and does not send follow-up messages.
+Your board and notes are stored in `~/Library/Application Support/ApplyDesk/desk.json`. This is a local JSON file, not an encrypted vault. Public employer board lookups send source identifiers, not your résumé, role search or location. PDF extraction runs locally. When you explicitly approve a provider request, it receives the previewed text. ApplyDesk does not fill or submit employer forms and does not send follow-up messages.
 
 For local development, set `APPLYDESK_DATA_PATH` to an absolute path for a separate workspace. The repository and demo contain fictional data.
 
-## Optional ChatGPT connection
+## Optional drafting connections
 
-The core workflow does not require a sign-in. The experimental connection uses OpenAI’s [open-source plan sharing](https://developers.openai.com/siwc/token-sharing-open-source/sign-in), with tokens held in macOS Keychain. Only use **Send packet to ChatGPT** after reviewing the displayed packet. A recent native test run used synthetic credentials; a real eligible account has not yet been authorized in the test environment. There is no sync to ChatGPT or access to your chat history. See [account integration notes](docs/account-integration.md).
+The core workflow does not require a sign-in. The experimental connection uses OpenAI’s [open-source plan sharing](https://developers.openai.com/siwc/token-sharing-open-source/sign-in), with tokens held in macOS Keychain. Only use **Send packet to ChatGPT** after reviewing the displayed packet. A recent native test run used synthetic credentials; a real eligible account has not yet been authorized in the test environment. There is no sync to ChatGPT or access to your chat history. See the [ChatGPT notes](docs/account-integration.md). Claude API is a separate option using a [Console developer key](docs/claude-api.md) and separate billing. You can also copy a packet into Claude in your own browser. Gmail isn’t connected in this preview.
 
 ## Verify a build
 
@@ -53,4 +54,4 @@ Rune is pre-release. The manifest pins Rune and its required patches to the same
 
 ## License
 
-MIT. Rune and other dependencies retain their upstream licenses.
+MIT. [Allo](assets/fonts/allo/OFL.txt) ships under the SIL Open Font License. Rune and other dependencies retain their upstream licenses.

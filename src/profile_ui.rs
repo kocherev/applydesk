@@ -141,7 +141,7 @@ impl State {
     }
 }
 
-pub(super) fn dialog(s: &State) -> Option<El> {
+pub(super) fn dialog(s: &State, window_height: f32) -> Option<El> {
     let edit = s.profile_editor.as_ref()?;
     let mut modes = row().gap(4.0);
     for mode in WorkMode::ALL {
@@ -171,7 +171,7 @@ pub(super) fn dialog(s: &State) -> Option<El> {
                 .child(col().grow(1.0).min_w(0.0).child(field("profile-target", "Target role · optional", &edit.target, "e.g. Backend Engineer", |s| &mut s.profile_editor.as_mut().unwrap().target)))
                 .child(col().grow(1.0).min_w(0.0).child(field("profile-location", "Location · optional", &edit.location, "e.g. Miami or U.S. remote", |s| &mut s.profile_editor.as_mut().unwrap().location))))
             .child(modes)
-            .scroll(ScrollSpec::default()).h(412.0))
+            .scroll(ScrollSpec::default()).h((window_height - 255.0).clamp(250.0, 412.0)))
         .children((s.can_draft(Provider::ChatGpt) || s.can_draft(Provider::Claude)).then(|| {
             row().gap(7.0)
                 .children(s.can_draft(Provider::ChatGpt).then(|| button("resume-chatgpt", "Review résumé for ChatGPT", false, |s| s.review_resume(Provider::ChatGpt))))

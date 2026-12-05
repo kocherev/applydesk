@@ -1,6 +1,6 @@
 # First-run acceptance
 
-Use this checklist on the integrated release candidate. It describes the intended experience. The v0.1 preview supports manual entry, Greenhouse discovery, reusable evidence, a fictional demo, packets and follow-up. Profile source selection, expanded outcomes and optional integrations need verification on the integrated UI.
+Use this checklist on the integrated release candidate. It describes the intended experience. The v0.1 preview supports manual entry, Greenhouse discovery, reusable evidence, a fictional demo, packets and follow-up. The integrated candidate adds a work profile, independent provider options and application outcomes. Run these checks on the exact revision before releasing.
 
 ## A first packet without an account
 
@@ -21,11 +21,11 @@ Repeat the profile step with résumé-only and LinkedIn-plus-facts inputs. Revie
 
 ## Optional connections
 
-Open Connections from an existing local board. Each choice identifies the tool, who bills it, what it can access, and the next action. Returning from any of these flows must preserve the role, the packet and the local tracker.
+Open Provider accounts from an existing local board. Each choice identifies the tool, who bills it, what it can access, and the next action. Returning from any of these flows must preserve the role, the packet and the local tracker.
 
 | Scenario | Exercise | Pass condition |
 | --- | --- | --- |
-| ChatGPT disconnected | Open Connections, inspect the offer and close it. | No account required. Copy packet works. No packet leaves the Mac. |
+| ChatGPT disconnected | Open Provider accounts, inspect the offer and close it. | No account required. Copy packet works. No packet leaves the Mac. |
 | Browser sign-in | Start Sign in with ChatGPT. Cancel in the browser, decline plan access after identifying, or let a pending sign-in expire. | Cancellation, identity-only and timeout have accurate states. None enable plan drafting. Retry opens a new authorization attempt. |
 | Plan access | Grant plan usage on an eligible test account. Preview one fictional packet, cancel, then preview and approve it. | The displayed recipient and text match the confirmed request. Only the approved request uses the plan. Local sign-out clears access; the board survives. |
 | Expired or unavailable | Use a synthetic expired session, a rejected refresh, an offline connection and an exhausted allowance. | Reconnect or retry is offered as appropriate. Preserve typed edits and allow copying. Returning online does not resend a previous packet. |
@@ -37,6 +37,6 @@ Use provider-owned consent for ChatGPT plan access. A Claude browser handoff let
 
 ## Preview observations for integration
 
-The packaged v0.1 app completed the local manual-role sequence at its default 1160 × 740 window size using **Add your first role** in the empty workspace. At that size, the toolbar’s secondary **Add a role** button fell outside the viewport on the empty board. Verify both entry points after the visual merge. Quitting immediately after **Start fresh** also returns to the welcome screen on relaunch. Store the setup choice independently of whether the board contains jobs or evidence. Preserve older workspaces while doing so.
+The packaged preview check verifies that an empty workspace stays open when relaunched, a role can be added locally, and an outcome does not change the application stage. Repeat at the minimum window size, with a connected test provider, before a public release.
 
 For a release report, distinguish synthetic tests from real consent, billed provider requests and a clean Finder launch. Record the version, architecture, macOS version, test case and result. Keep records free of résumés, access tokens, real email and account identifiers.

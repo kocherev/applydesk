@@ -6,7 +6,10 @@ mod model;
 mod profile_ui;
 mod resume_import;
 
-use model::{Desk, Job, Stage, discover_greenhouse, import_greenhouse, open_job};
+use model::discovery::{
+    DiscoveryResults, LocationMatch, PAGE_SIZE, discover_starters, import_discovered,
+};
+use model::{Desk, Job, Stage, import_greenhouse, open_job};
 use rune::{
     AppSpec, Color, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx, Waker, col, el, row, text,
     text_input,
@@ -101,7 +104,7 @@ enum DraftIntent {
 
 enum TaskResult {
     Import(Result<Job, String>),
-    Discovery(Result<Vec<Job>, String>),
+    Discovery(Result<DiscoveryResults, String>),
     Account(Result<Option<auth::Account>, String>),
     ClaudeAccount(Result<Option<claude::Account>, String>),
     ResumeImport(Result<String, String>),
@@ -121,7 +124,9 @@ struct State {
     manual: bool,
     discover: bool,
     keywords: TextEdit,
-    discoveries: Vec<Job>,
+    discovery_location: TextEdit,
+    discoveries: Option<DiscoveryResults>,
+    discovery_offset: usize,
     profile_editor: Option<profile_ui::Editor>,
     account_open: bool,
     account_checked: bool,
@@ -163,7 +168,9 @@ impl State {
             manual: false,
             discover: false,
             keywords: TextEdit::new(""),
-            discoveries: Vec::new(),
+            discovery_location: TextEdit::new(""),
+            discoveries: None,
+            discovery_offset: 0,
             profile_editor: None,
             account_open: false,
             account_checked: false,
@@ -327,6 +334,22 @@ impl State {
         });
     }
 
+    fn open_discovery(&mut self) {
+        if self.pending.is_some() {
+            return;
+        }
+        self.add_open = true;
+        self.discover = true;
+        self.manual = false;
+        self.error = false;
+        if self.keywords.text.is_empty() {
+            self.keywords = TextEdit::new(&self.desk.profile.target_role);
+        }
+        if self.discovery_location.text.is_empty() {
+            self.discovery_location = TextEdit::new(&self.desk.profile.target_location);
+        }
+    }
+
     fn begin_import(&mut self, url: String) {
         self.run_in_background("Reading the employer’s public job board…", move || {
             TaskResult::Import(import_greenhouse(&url))
@@ -339,16 +362,18 @@ impl State {
         }
         self.error = false;
         if self.discover {
-            let board = self.url.text.trim().to_owned();
-            let keywords = self.keywords.text.trim().to_owned();
-            if board.is_empty() {
-                self.show_error("Enter a public Greenhouse board URL or board name.");
+            let role = self.keywords.text.trim().to_owned();
+            let location = self.discovery_location.text.trim().to_owned();
+            if role.is_empty() || location.is_empty() {
+                self.show_error("Enter the role and location you want.");
                 return;
             }
-            self.discoveries.clear();
-            self.run_in_background("Searching the public board…", move || {
-                TaskResult::Discovery(discover_greenhouse(&board, &keywords))
-            });
+            self.discoveries = None;
+            self.discovery_offset = 0;
+            self.run_in_background(
+                "Checking the starter employers’ public boards…",
+                move || TaskResult::Discovery(discover_starters(&role, &location)),
+            );
         } else if self.manual {
             self.finish_import(Job::manual(
                 &self.title.text,
@@ -488,8 +513,8 @@ impl State {
                 self.url.clear();
                 self.title.clear();
                 self.company.clear();
-                self.keywords.clear();
-                self.discoveries.clear();
+                self.discoveries = None;
+                self.discovery_offset = 0;
                 self.save(if existing {
                     "Listing refreshed. Your notes and stage were kept."
                 } else {
@@ -571,11 +596,18 @@ fn poll(s: &mut State, _: f64, _: &mut Tx) -> bool {
     match result {
         Some(TaskResult::Import(result)) => s.finish_import(result),
         Some(TaskResult::Discovery(Ok(jobs))) => {
-            s.notice = format!(
-                "{} matching roles. Select one to import its checklist.",
-                jobs.len()
-            );
-            s.discoveries = jobs;
+            let count = jobs.len();
+            let unavailable = jobs.source_errors.len();
+            s.notice = if count == 0 {
+                "No roles found on the boards checked. Try a broader title or add a posting manually.".into()
+            } else {
+                format!("{count} results. Verify location and requirements on the employer page.")
+            };
+            if unavailable > 0 {
+                s.notice
+                    .push_str(&format!(" {unavailable} board(s) could not be checked."));
+            }
+            s.discoveries = Some(jobs);
         }
         Some(TaskResult::Account(Ok(account))) => {
             s.account_checked = true;
@@ -1107,7 +1139,8 @@ fn overview(j: &Job, demo: bool) -> El {
     }
     let mut dates = row().w_full().gap(18.0).flex_wrap();
     for (title, value) in [
-        ("Published", &j.first_published),
+        ("First published", &j.first_published),
+        ("Last published", &j.last_published),
         ("Updated", &j.updated_at),
         ("First seen", &j.first_seen),
     ] {
@@ -1279,7 +1312,7 @@ fn inspector(s: &State, width: f32) -> El {
                 ))
                 .child(paragraph(
                     if empty {
-                        "Start with a Greenhouse job link, or enter a posting from another site."
+                        "Search by role and location, or save a posting you already found."
                     } else {
                         "Select a role in the sidebar or change your search."
                     },
@@ -1290,7 +1323,15 @@ fn inspector(s: &State, width: f32) -> El {
                     row()
                         .gap(8.0)
                         .flex_wrap()
-                        .child(button("empty-add", "Add role", true, |s| s.add_open = true))
+                        .child(button(
+                            "empty-find",
+                            "Find roles",
+                            true,
+                            State::open_discovery,
+                        ))
+                        .child(button("empty-add", "Add role", false, |s| {
+                            s.add_open = true
+                        }))
                         .child(button(
                             "empty-profile",
                             "Add your résumé",
@@ -1557,7 +1598,7 @@ fn onboarding(width: f32, inset: f32) -> El {
         .child(step(
             &FOLDER,
             "Save a role",
-            "Import a Greenhouse posting or enter any listing manually.",
+            "Search by role and location, or add a listing you already found.",
         ))
         .child(step(
             &FILE,
@@ -1654,15 +1695,9 @@ fn dialog(s: &State) -> El {
             ))
             .child(active_choice(
                 "discover-mode",
-                "Search a board",
+                "Find roles",
                 s.discover,
-                |s| {
-                    if s.pending.is_none() {
-                        s.manual = false;
-                        s.discover = true;
-                        s.error = false;
-                    }
-                },
+                State::open_discovery,
             ))
             .child(active_choice("manual-mode", "Manual", s.manual, |s| {
                 if s.pending.is_none() {
@@ -1672,23 +1707,19 @@ fn dialog(s: &State) -> El {
                 }
             })),
     )
-    .child(field(
-        "role-url",
-        if s.discover {
-            "Greenhouse board"
-        } else {
-            "Employer URL"
-        },
-        &s.url,
-        if s.discover {
-            "Board name or https://job-boards.greenhouse.io/company"
-        } else if s.manual {
-            "https://company.example/careers/role"
-        } else {
-            "https://job-boards.greenhouse.io/company/jobs/…"
-        },
-        |s| &mut s.url,
-    ));
+    .children((!s.discover).then(|| {
+        field(
+            "role-url",
+            "Employer URL",
+            &s.url,
+            if s.manual {
+                "https://company.example/careers/role"
+            } else {
+                "https://job-boards.greenhouse.io/company/jobs/…"
+            },
+            |s| &mut s.url,
+        )
+    }));
     if s.manual {
         card = card
             .child(field(
@@ -1707,49 +1738,115 @@ fn dialog(s: &State) -> El {
             ));
     }
     if s.discover {
-        card = card.child(field(
-            "keywords",
-            "Keywords (optional)",
-            &s.keywords,
-            "e.g. design remote",
-            |s| &mut s.keywords,
-        ));
-        if !s.discoveries.is_empty() {
-            let mut list = col().gap(4.0).w_full();
-            for (i, job) in s.discoveries.iter().enumerate() {
+        card = card
+            .child(paragraph(
+                "Search the starter employer boards. Role and location are filtered on this Mac.",
+                12.0,
+                SOFT,
+            ))
+            .child(field(
+                "keywords",
+                "Role",
+                &s.keywords,
+                "e.g. Product Designer",
+                |s| &mut s.keywords,
+            ))
+            .child(field(
+                "discovery-location",
+                "Location",
+                &s.discovery_location,
+                "e.g. San Francisco or Remote",
+                |s| &mut s.discovery_location,
+            ));
+        if let Some(results) = s.discoveries.as_ref().filter(|r| r.len() > 0) {
+            let page = results.page(s.discovery_offset);
+            let mut list = col()
+                .gap(4.0)
+                .w_full()
+                .key(format!("discovery-page-{}", s.discovery_offset));
+            for (i, hit) in page.iter().enumerate() {
+                let job = &hit.job;
+                let id = job.id.clone();
                 let url = job.url.clone();
+                let location = if job.location.is_empty() {
+                    "Location not listed"
+                } else {
+                    &job.location
+                };
+                let match_note = if hit.location_match == LocationMatch::Unknown {
+                    " · Verify location"
+                } else {
+                    ""
+                };
                 list = list.child(
                     row()
-                        .key(format!("discovery-{i}"))
-                        .role("button")
-                        .label(format!("Import {}", job.title))
-                        .focusable(true)
-                        .hit()
                         .w_full()
                         .px(8.0)
-                        .py(6.0)
+                        .py(5.0)
                         .gap(6.0)
                         .center_y()
                         .radius(7.0)
                         .fill(INSET)
                         .border(1.0, STROKE)
-                        .hover_fill(HOVER)
-                        .on_press(move |s: &mut State| s.begin_import(url.clone()))
                         .child(
                             col()
                                 .grow(1.0)
                                 .min_w(0.0)
                                 .gap(2.0)
-                                .child(label(job.title.clone(), 12.0, 630.0, INK).w_full().wrap())
-                                .child(paragraph(job.location.clone(), 11.0, DIM)),
+                                .child(label(&job.title, 12.0, 630.0, INK).w_full().wrap())
+                                .child(paragraph(
+                                    format!("{} · {location}{match_note}", job.company),
+                                    11.0,
+                                    DIM,
+                                )),
                         )
-                        .child(label("Import →", 11.0, 600.0, FOCUS)),
+                        .child(button(
+                            format!("evidence-{i}"),
+                            "Posting ↗",
+                            false,
+                            move |s| s.visit(&url),
+                        ))
+                        .child(button(format!("discovery-{i}"), "Add", false, move |s| {
+                            let id = id.clone();
+                            s.run_in_background(
+                                "Checking this role is still listed…",
+                                move || TaskResult::Import(import_discovered(&id)),
+                            );
+                        })),
                 );
             }
-            card = card.child(list.scroll(ScrollSpec::default()).h(185.0));
+            card = card.child(list.scroll(ScrollSpec::default()).h(134.0));
+            if results.len() > PAGE_SIZE {
+                card = card.child(
+                    row()
+                        .center_y()
+                        .gap(8.0)
+                        .children((s.discovery_offset > 0).then(|| {
+                            button("discovery-previous", "Previous", false, |s| {
+                                s.discovery_offset = s.discovery_offset.saturating_sub(PAGE_SIZE);
+                            })
+                        }))
+                        .child(label(
+                            format!(
+                                "{}–{} of {}",
+                                s.discovery_offset + 1,
+                                s.discovery_offset + page.len(),
+                                results.len()
+                            ),
+                            12.0,
+                            500.0,
+                            DIM,
+                        ))
+                        .children((s.discovery_offset + page.len() < results.len()).then(|| {
+                            button("discovery-next", "Next", false, |s| {
+                                s.discovery_offset += PAGE_SIZE;
+                            })
+                        })),
+                );
+            }
         }
     }
-    if s.error || s.pending.is_some() || s.discover {
+    if s.error || s.pending.is_some() || (s.discover && s.discoveries.is_some()) {
         card = card.child(paragraph(
             s.notice.clone(),
             12.0,
@@ -2027,7 +2124,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(status_bar(s)),
         );
 
-    if let Some(profile) = profile_ui::dialog(s) {
+    if let Some(profile) = profile_ui::dialog(s, cx.window_size().1) {
         root = root.child(profile);
     }
     if s.add_open {
@@ -2123,6 +2220,12 @@ fn application(start: fn() -> State) -> rune::App<State> {
                 *s = State::from_desk(Desk::default());
                 s.onboarding = true;
             }),
+            ("find-roles", |s| {
+                *s = State::from_desk(Desk::default());
+                s.open_discovery();
+                s.keywords = TextEdit::new("Product Designer");
+                s.discovery_location = TextEdit::new("San Francisco");
+            }),
             ("profile", |s| {
                 *s = State::preview();
                 s.open_profile();
@@ -2169,6 +2272,32 @@ mod tests {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn cold_start_discovery_needs_only_role_and_location() {
+        let mut s = State::from_desk(Desk::default());
+        s.desk.profile.target_role = "Product Designer".into();
+        s.desk.profile.target_location = "San Francisco".into();
+        let mut rt = Runtime::new(
+            s,
+            view,
+            (740.0, 590.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        click(&mut rt, "empty-find");
+        assert!(rt.find("keywords").is_some());
+        assert!(rt.find("discovery-location").is_some());
+        assert!(rt.find("role-url").is_none());
+        assert_eq!(rt.state.keywords.text, "Product Designer");
+        assert_eq!(rt.state.discovery_location.text, "San Francisco");
+        assert!(rt.state.pending.is_none());
+        rt.state.discovery_location.clear();
+        click(&mut rt, "confirm-add");
+        assert!(rt.state.error && rt.state.pending.is_none());
     }
 
     #[test]
