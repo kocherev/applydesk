@@ -1,7 +1,10 @@
 #![forbid(unsafe_code)]
 
 mod auth;
+mod claude;
 mod model;
+mod profile_ui;
+mod resume_import;
 
 use model::{Desk, Job, Stage, discover_greenhouse, import_greenhouse, open_job};
 use rune::{
@@ -69,10 +72,39 @@ enum Tab {
     FollowUp,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Provider {
+    #[default]
+    ChatGpt,
+    Claude,
+}
+impl Provider {
+    fn name(self) -> &'static str {
+        match self {
+            Self::ChatGpt => "ChatGPT",
+            Self::Claude => "Claude API",
+        }
+    }
+    fn recipient(self) -> &'static str {
+        match self {
+            Self::ChatGpt => "OpenAI",
+            Self::Claude => "Anthropic",
+        }
+    }
+}
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum DraftIntent {
+    #[default]
+    Application,
+    Resume,
+}
+
 enum TaskResult {
     Import(Result<Job, String>),
     Discovery(Result<Vec<Job>, String>),
     Account(Result<Option<auth::Account>, String>),
+    ClaudeAccount(Result<Option<claude::Account>, String>),
+    ResumeImport(Result<String, String>),
     Draft(Result<String, String>),
 }
 
@@ -90,10 +122,16 @@ struct State {
     discover: bool,
     keywords: TextEdit,
     discoveries: Vec<Job>,
-    profile_edit: Option<TextEdit>,
+    profile_editor: Option<profile_ui::Editor>,
     account_open: bool,
     account_checked: bool,
     account: Option<auth::Account>,
+    provider_tab: Provider,
+    draft_provider: Provider,
+    draft_intent: DraftIntent,
+    claude_account: Option<claude::Account>,
+    claude_checked: bool,
+    claude_key: TextEdit,
     draft_preview: Option<String>,
     draft_output: Option<String>,
     url: TextEdit,
@@ -126,10 +164,16 @@ impl State {
             discover: false,
             keywords: TextEdit::new(""),
             discoveries: Vec::new(),
-            profile_edit: None,
+            profile_editor: None,
             account_open: false,
             account_checked: false,
             account: None,
+            provider_tab: Provider::ChatGpt,
+            draft_provider: Provider::ChatGpt,
+            draft_intent: DraftIntent::Application,
+            claude_account: None,
+            claude_checked: false,
+            claude_key: TextEdit::new("").secure(),
             draft_preview: None,
             draft_output: None,
             url: TextEdit::new(""),
@@ -156,7 +200,7 @@ impl State {
         match Desk::load() {
             Ok(desk) => {
                 let mut s = Self::from_desk(desk);
-                s.onboarding = s.desk.jobs.is_empty() && s.desk.evidence.is_empty();
+                s.onboarding = s.desk.needs_onboarding();
                 s
             }
             Err(err) => {
@@ -179,6 +223,10 @@ impl State {
         *self = Self::load();
         self.onboarding = false;
         self.waker = keep;
+        if !self.error {
+            self.desk.onboarded = true;
+            self.save("Workspace ready on this Mac");
+        }
     }
 
     fn start_demo(&mut self) {
@@ -319,11 +367,34 @@ impl State {
 
     fn show_account(&mut self) {
         self.account_open = true;
+        self.switch_provider(Provider::ChatGpt);
+    }
+
+    fn close_account(&mut self) {
+        self.claude_key.clear();
+        self.account_open = false;
         self.error = false;
-        if !self.demo && !self.account_checked && self.pending.is_none() {
-            self.run_in_background("Checking for a local ChatGPT connection…", || {
-                TaskResult::Account(auth::current_account())
-            });
+    }
+
+    fn switch_provider(&mut self, provider: Provider) {
+        if self.demo || self.pending.is_some() {
+            return;
+        }
+        self.claude_key.clear();
+        self.provider_tab = provider;
+        self.error = false;
+        match provider {
+            Provider::ChatGpt if !self.account_checked => {
+                self.run_in_background("Checking this Mac’s ChatGPT connection…", || {
+                    TaskResult::Account(auth::current_account())
+                });
+            }
+            Provider::Claude if !self.claude_checked => {
+                self.run_in_background("Checking this Mac’s Claude connection…", || {
+                    TaskResult::ClaudeAccount(claude::current_account())
+                });
+            }
+            _ => {}
         }
     }
 
@@ -334,30 +405,73 @@ impl State {
     }
 
     fn disconnect(&mut self) {
-        self.run_in_background("Disconnecting this Mac…", || {
+        self.run_in_background("Disconnecting ChatGPT from this Mac…", || {
             TaskResult::Account(auth::sign_out().map(|_| None))
         });
     }
 
-    fn review_draft(&mut self) {
+    fn connect_claude(&mut self) {
         if self.demo || self.pending.is_some() {
+            return;
+        }
+        let key = std::mem::replace(&mut self.claude_key, TextEdit::new("").secure());
+        if key.text.trim().is_empty() {
+            self.show_error("Paste a Claude Console API key.");
+            return;
+        }
+        self.run_in_background("Verifying your API key with Anthropic…", move || {
+            TaskResult::ClaudeAccount(claude::connect(key.text.trim()).map(Some))
+        });
+    }
+
+    fn disconnect_claude(&mut self) {
+        self.run_in_background("Removing the key from this Mac…", || {
+            TaskResult::ClaudeAccount(claude::disconnect().map(|_| None))
+        });
+    }
+
+    fn can_draft(&self, provider: Provider) -> bool {
+        !self.demo
+            && match provider {
+                Provider::ChatGpt => self.account.as_ref().is_some_and(|a| a.plan_enabled),
+                Provider::Claude => self.claude_account.is_some(),
+            }
+    }
+
+    fn review_draft(&mut self, provider: Provider) {
+        if !self.can_draft(provider) || self.pending.is_some() {
             return;
         }
         self.save_evidence();
         if self.error {
             return;
         }
+        self.draft_provider = provider;
+        self.draft_intent = DraftIntent::Application;
         self.draft_output = None;
         self.draft_preview = self.selected.and_then(|i| self.desk.packet(i));
     }
 
     fn send_draft(&mut self) {
+        let provider = self.draft_provider;
+        let intent = self.draft_intent;
+        if !self.can_draft(provider) || self.pending.is_some() {
+            return;
+        }
         let Some(packet) = self.draft_preview.clone() else {
             return;
         };
-        self.run_in_background("Drafting with ChatGPT…", move || {
-            TaskResult::Draft(auth::draft_packet(&packet))
-        });
+        self.run_in_background(
+            &format!("Drafting with {}…", provider.name()),
+            move || {
+                TaskResult::Draft(match (provider, intent) {
+                    (Provider::ChatGpt, DraftIntent::Application) => auth::draft_packet(&packet),
+                    (Provider::Claude, DraftIntent::Application) => claude::draft_packet(&packet),
+                    (Provider::ChatGpt, DraftIntent::Resume) => auth::draft_resume(&packet),
+                    (Provider::Claude, DraftIntent::Resume) => claude::draft_resume(&packet),
+                })
+            },
+        );
     }
 
     fn finish_import(&mut self, result: Result<Job, String>) {
@@ -473,6 +587,33 @@ fn poll(s: &mut State, _: f64, _: &mut Tx) -> bool {
             .into();
             s.account = account;
         }
+        Some(TaskResult::ClaudeAccount(Ok(account))) => {
+            s.claude_checked = true;
+            s.notice = if account.is_some() {
+                "Claude API is connected on this Mac."
+            } else {
+                "No Claude API key connected."
+            }
+            .into();
+            s.claude_account = account;
+        }
+        Some(TaskResult::ClaudeAccount(Err(err))) => s.show_error(err),
+        Some(TaskResult::ResumeImport(Ok(text))) => {
+            if let Some(editor) = &mut s.profile_editor {
+                if editor.resume.text.trim().is_empty() {
+                    editor.resume = TextEdit::new(&text);
+                    s.notice = "Text imported. Review it before saving.".into();
+                } else {
+                    s.show_error("Kept your edited text. Clear it before importing a replacement.");
+                }
+            }
+        }
+        Some(TaskResult::ResumeImport(Err(err))) => {
+            if s.profile_editor.is_some() {
+                s.show_error(err);
+            }
+        }
+
         Some(TaskResult::Draft(Ok(draft))) => {
             s.draft_output = Some(draft);
             s.draft_preview = None;
@@ -893,9 +1034,13 @@ fn rail(s: &State, width: f32, inset: f32) -> El {
                 .py(10.0)
                 .gap(4.0)
                 .child(rule())
-                .child(side_action("profile", "Work profile", &FILE, false, |s| {
-                    s.profile_edit = Some(TextEdit::new(&s.evidence.text));
-                }))
+                .child(side_action(
+                    "profile",
+                    "Work profile",
+                    &FILE,
+                    false,
+                    State::open_profile,
+                ))
                 .child(side_action(
                     "account",
                     "Provider accounts",
@@ -997,11 +1142,24 @@ fn overview(j: &Job, demo: bool) -> El {
 }
 
 fn packet(s: &State) -> El {
-    let connected = s.account.as_ref().is_some_and(|a| a.plan_enabled) && !s.demo;
+    let chatgpt = s.can_draft(Provider::ChatGpt);
+    let claude = s.can_draft(Provider::Claude);
     col()
         .gap(11.0)
         .w_full()
-        .child(label("Application packet", 17.0, 700.0, INK))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(label("Prepare your packet", 17.0, 700.0, INK))
+                .child(spacer())
+                .child(button(
+                    "packet-profile",
+                    "Profile",
+                    false,
+                    State::open_profile,
+                )),
+        )
         .child(paragraph(
             "Use examples from your own work. Your notes only leave this app if you share them.",
             13.0,
@@ -1038,24 +1196,23 @@ fn packet(s: &State) -> El {
                     true,
                     State::copy_packet,
                 ))
-                .child(if connected {
-                    button(
-                        "review-draft",
-                        "Review for ChatGPT",
-                        false,
-                        State::review_draft,
-                    )
-                } else {
-                    button("open-chatgpt", "Open ChatGPT ↗", false, |s| {
-                        s.visit("https://chatgpt.com/")
+                .children(chatgpt.then(|| {
+                    button("review-draft", "Review for ChatGPT", false, |s| {
+                        s.review_draft(Provider::ChatGpt)
                     })
-                }),
+                }))
+                .children(claude.then(|| {
+                    button("review-claude", "Review for Claude", false, |s| {
+                        s.review_draft(Provider::Claude)
+                    })
+                })),
         )
-        .children((!s.demo && !connected).then(|| {
-            paragraph(
-                "Connect ChatGPT in Provider accounts to draft inside ApplyDesk.",
-                11.0,
-                DIM,
+        .children((!s.demo && !chatgpt && !claude).then(|| {
+            button(
+                "packet-providers",
+                "Connect a drafting provider",
+                false,
+                State::show_account,
             )
         }))
 }
@@ -1130,7 +1287,16 @@ fn inspector(s: &State, width: f32) -> El {
                     SOFT,
                 ))
                 .children(empty.then(|| {
-                    row().child(button("empty-add", "Add role", true, |s| s.add_open = true))
+                    row()
+                        .gap(8.0)
+                        .flex_wrap()
+                        .child(button("empty-add", "Add role", true, |s| s.add_open = true))
+                        .child(button(
+                            "empty-profile",
+                            "Add your résumé",
+                            false,
+                            State::open_profile,
+                        ))
                 })),
         );
     };
@@ -1157,7 +1323,7 @@ fn inspector(s: &State, width: f32) -> El {
         ));
     }
     let body = match s.tab {
-        Tab::Overview => overview(j, s.demo),
+        Tab::Overview => overview(j, s.demo).child(profile_ui::outcomes(j)),
         Tab::Packet => packet(s),
         Tab::FollowUp => followup(s),
     };
@@ -1280,13 +1446,16 @@ fn board(s: &State, width: f32) -> El {
                     })
                     .child(label(&j.company, 11.5, 475.0, DIM).w_full().wrap())
                     .child(label(&j.title, 13.0, 575.0, INK).w_full().wrap())
-                    .children((!j.follow_up.is_empty()).then(|| {
-                        row()
-                            .gap(5.0)
-                            .center_y()
-                            .child(icon(&MAIL, 12.0, MINT))
-                            .child(label("Follow-up", 11.0, 480.0, MINT))
-                    })),
+                    .children(profile_ui::outcome_badge(j))
+                    .children(
+                        (!j.follow_up.is_empty() && j.outcome == model::Outcome::None).then(|| {
+                            row()
+                                .gap(5.0)
+                                .center_y()
+                                .child(icon(&MAIL, 12.0, MINT))
+                                .child(label("Follow-up", 11.0, 480.0, MINT))
+                        }),
+                    ),
             );
         }
         if count == 0 {
@@ -1611,32 +1780,6 @@ fn dialog(s: &State) -> El {
     scrim("add-scrim", card)
 }
 
-fn profile_dialog(edit: &TextEdit) -> El {
-    let card = modal("profile-dialog", 460.0, |s| s.profile_edit = None)
-        .child(label("Work profile", 22.0, 600.0, INK))
-        .child(paragraph(
-            "Paste a résumé excerpt or a few lines about your work. This evidence is available in each role’s packet.",
-            13.0, SOFT,
-        ))
-        .child(note_field(
-            "profile-evidence", "Experience", edit, "What you built, your role and the result",
-            |s| s.profile_edit.as_mut().expect("profile field requires an open dialog"),
-        ));
-    let actions = row()
-        .gap(8.0)
-        .child(spacer())
-        .child(button("cancel-profile", "Cancel", false, |s| {
-            s.profile_edit = None
-        }))
-        .child(button("save-profile", "Save profile", true, |s| {
-            if let Some(edit) = s.profile_edit.take() {
-                s.evidence = edit;
-                s.save_evidence();
-            }
-        }));
-    scrim("profile-scrim", card.child(actions))
-}
-
 fn account_dialog(s: &State) -> El {
     if s.demo {
         let card = modal("account-dialog", 420.0, |s| s.account_open = false)
@@ -1658,26 +1801,82 @@ fn account_dialog(s: &State) -> El {
             ));
         return scrim("account-scrim", card.child(actions));
     }
-    let mut card = modal("account-dialog", 420.0, |s| s.account_open = false)
-        .child(label("ChatGPT connection", 23.0, 710.0, INK))
-        .child(paragraph("Optional. Connect an eligible ChatGPT plan to draft from a packet you explicitly review and send. ApplyDesk works without an account.", 13.0, SOFT));
-    let action = if s.pending.is_some() {
-        pill("Check your browser if signing in", FOCUS)
-    } else if let Some(account) = &s.account {
-        card = card
-            .child(paragraph(account.email.clone(), 13.0, INK))
-            .child(paragraph(
-                if account.plan_enabled {
-                    "Plan access granted"
-                } else {
-                    "Signed in, but plan access was not granted."
-                },
-                12.0,
-                SOFT,
-            ));
-        button("sign-out", "Disconnect", false, State::disconnect)
-    } else {
-        button("sign-in", "Sign in with ChatGPT", true, State::connect)
+    let mut card = modal("account-dialog", 475.0, State::close_account)
+        .child(label("Drafting providers", 23.0, 710.0, INK))
+        .child(paragraph("Optional. You can search, prepare and track applications without connecting a provider.", 13.0, SOFT))
+        .child(row().gap(6.0)
+            .child(active_choice("provider-chatgpt", "ChatGPT", s.provider_tab == Provider::ChatGpt, |s| s.switch_provider(Provider::ChatGpt)))
+            .child(active_choice("provider-claude", "Claude API", s.provider_tab == Provider::Claude, |s| s.switch_provider(Provider::Claude))));
+    let action = match s.provider_tab {
+        Provider::ChatGpt => {
+            card = card.child(paragraph("Sign in with ChatGPT to draft on an eligible plan. You review each packet before sending it.", 13.0, SOFT));
+            if s.pending.is_some() {
+                pill("Working…", FOCUS)
+            } else if let Some(account) = &s.account {
+                card = card
+                    .child(paragraph(account.email.clone(), 13.0, INK))
+                    .child(paragraph(
+                        if account.plan_enabled {
+                            "Plan access granted"
+                        } else {
+                            "Signed in, but plan usage was not granted."
+                        },
+                        12.0,
+                        SOFT,
+                    ));
+                button("sign-out", "Disconnect", false, State::disconnect)
+            } else {
+                button("sign-in", "Sign in with ChatGPT", true, State::connect)
+            }
+        }
+        Provider::Claude => {
+            card = card.child(paragraph("Claude API is billed separately from Claude subscriptions. Use a developer API key from Claude Console. The key stays in macOS Keychain.", 13.0, SOFT))
+                .child(button("claude-console", "Open Claude Console ↗", false, |s| s.visit(claude::CONSOLE_KEYS)));
+            card = card.child(paragraph("Using a Claude subscription instead? Copy your packet and paste it yourself. ApplyDesk does not receive your login.", 12.0, SOFT))
+                .child(button("claude-browser", "Open Claude in browser ↗", false, |s| s.visit("https://claude.ai/")));
+            if s.pending.is_some() {
+                pill("Working…", FOCUS)
+            } else if let Some(account) = &s.claude_account {
+                card = card.child(paragraph(
+                    format!("Connected · {}", account.model),
+                    12.0,
+                    INK,
+                ));
+                button(
+                    "claude-disconnect",
+                    "Disconnect",
+                    false,
+                    State::disconnect_claude,
+                )
+            } else {
+                card = card.child(
+                    col()
+                        .h(37.0)
+                        .w_full()
+                        .padding(7.0)
+                        .radius(8.0)
+                        .fill(INSET)
+                        .border(1.0, STROKE)
+                        .child(
+                            text_input(&s.claude_key, TextStyle::new(13.0, 440.0).lh(21.0))
+                                .key("claude-api-key")
+                                .label("Claude Console API key")
+                                .w_full()
+                                .single_line()
+                                .secure()
+                                .color(INK)
+                                .placeholder("Paste a Claude Console API key", DIM)
+                                .on_edit(|s: &mut State| &mut s.claude_key),
+                        ),
+                );
+                button(
+                    "claude-connect",
+                    "Verify and connect",
+                    true,
+                    State::connect_claude,
+                )
+            }
+        }
     };
     if s.error || s.pending.is_some() {
         card = card.child(paragraph(
@@ -1694,9 +1893,7 @@ fn account_dialog(s: &State) -> El {
                 .center_y()
                 .child(action)
                 .child(spacer())
-                .child(button("close-account", "Done", false, |s| {
-                    s.account_open = false
-                })),
+                .child(button("close-account", "Done", false, State::close_account)),
         ),
     )
 }
@@ -1716,9 +1913,9 @@ fn draft_dialog(s: &State) -> El {
         .cloned()
         .unwrap_or_default();
     let mut card = modal("draft-dialog", 630.0, dismiss)
-        .child(label(if drafting { "Review what you’ll send" } else { "Review your draft" }, 23.0, 710.0, INK))
-        .child(paragraph(if drafting { "Send this exact packet to OpenAI only if you’re comfortable sharing it. No employer sees it, and nothing is submitted." }
-            else { "Check every claim. This draft hasn’t been saved or sent to any employer." }, 13.0, SOFT))
+        .child(label(if drafting { "Review what you’ll send" } else if s.draft_intent == DraftIntent::Resume { "Review your résumé draft" } else { "Review your draft" }, 23.0, 710.0, INK))
+        .child(paragraph(if drafting { format!("Send this exact packet to {} only if you’re comfortable sharing it. No employer sees it, and nothing is submitted.", s.draft_provider.recipient()) }
+            else { "Check every claim. This draft hasn’t been saved or sent to any employer.".into() }, 13.0, SOFT))
         .child(col().w_full().padding(10.0).fill(INSET).radius(8.0).border(1.0, STROKE)
             .child(paragraph(content.clone(), 12.0, INK))
             .scroll(ScrollSpec::default()).h(280.0));
@@ -1733,9 +1930,9 @@ fn draft_dialog(s: &State) -> El {
         button(
             "send-draft",
             if s.pending.is_some() {
-                "Drafting…"
+                "Drafting…".into()
             } else {
-                "Send packet to ChatGPT"
+                format!("Send packet to {}", s.draft_provider.name())
             },
             true,
             State::send_draft,
@@ -1830,8 +2027,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(status_bar(s)),
         );
 
-    if let Some(edit) = &s.profile_edit {
-        root = root.child(profile_dialog(edit));
+    if let Some(profile) = profile_ui::dialog(s) {
+        root = root.child(profile);
     }
     if s.add_open {
         root = root.child(dialog(s));
@@ -1879,7 +2076,7 @@ fn shortcuts(s: &mut State, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
         || s.add_open
         || s.account_open
         || s.confirm_applied
-        || s.profile_edit.is_some()
+        || s.profile_editor.is_some()
         || s.draft_preview.is_some()
         || s.draft_output.is_some()
         || key.mods.shift
@@ -1926,6 +2123,28 @@ fn application(start: fn() -> State) -> rune::App<State> {
                 *s = State::from_desk(Desk::default());
                 s.onboarding = true;
             }),
+            ("profile", |s| {
+                *s = State::preview();
+                s.open_profile();
+            }),
+            ("outcomes", |s| {
+                *s = State::preview();
+                s.desk.set_outcome(0, model::Outcome::Offer);
+                s.desk.set_outcome(2, model::Outcome::Rejected);
+                s.screen = Screen::Board;
+            }),
+            ("claude-setup", |s| {
+                *s = State::from_desk(Desk::default());
+                s.account_open = true;
+                s.account_checked = true;
+                s.claude_checked = true;
+                s.provider_tab = Provider::Claude;
+            }),
+            ("chatgpt-setup", |s| {
+                *s = State::from_desk(Desk::default());
+                s.account_open = true;
+                s.account_checked = true;
+            }),
         ],
         ..AppSpec::new("ApplyDesk", SIZE, start, view)
     })
@@ -1962,9 +2181,9 @@ mod tests {
             },
         );
         click(&mut rt, "profile");
-        paste(&mut rt, "profile-evidence", " Example result");
+        paste(&mut rt, "profile-resume", "Example result");
         click(&mut rt, "save-profile");
-        assert!(rt.state.desk.evidence.contains(" Example result"));
+        assert!(rt.state.desk.profile.resume.contains("Example result"));
         click(&mut rt, "account");
         assert!(rt.find("close-account").is_some() && rt.state.pending.is_none());
         rt.key(rune::KeyEvent {
@@ -2023,6 +2242,106 @@ mod tests {
         );
     }
 
+    #[test]
+    fn providers_are_independent_and_switching_erases_the_key_input() {
+        let mut s = State::from_desk(Desk::default());
+        s.account_checked = true;
+        s.claude_checked = true;
+        s.account = Some(auth::Account {
+            email: "fixture@example.invalid".into(),
+            plan_enabled: false,
+        });
+        let mut rt = Runtime::new(
+            s,
+            view,
+            SIZE,
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        click(&mut rt, "account");
+        assert!(!rt.state.can_draft(Provider::ChatGpt));
+        assert!(!rt.state.can_draft(Provider::Claude));
+        click(&mut rt, "provider-claude");
+        assert!(rt.find("claude-api-key").is_some());
+        rt.state.claude_key = TextEdit::new("synthetic input; not a token").secure();
+        click(&mut rt, "provider-chatgpt");
+        assert!(rt.state.claude_key.text.is_empty());
+        assert!(rt.state.account.is_some() && rt.state.claude_account.is_none());
+        assert!(rt.state.pending.is_none());
+    }
+    #[test]
+    fn pdf_picker_reads_the_chosen_file_and_never_calls_a_provider() {
+        let mut rt = Runtime::new(
+            State::preview(),
+            view,
+            SIZE,
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        click(&mut rt, "tab-Packet");
+        click(&mut rt, "packet-profile");
+        click(&mut rt, "import-resume");
+        assert!(rt.file_dialog().is_some());
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.pending.is_none());
+        let path =
+            std::env::temp_dir().join(format!("applydesk-chooser-{}.pdf", std::process::id()));
+        std::fs::write(&path, crate::resume_import::tests::pdf(true)).unwrap();
+        click(&mut rt, "import-resume");
+        rt.resolve_file_dialog(Some(path.clone())).unwrap();
+        rt.frame(1.0 / 60.0);
+        let got = rt
+            .state
+            .pending
+            .take()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(5));
+        std::fs::remove_file(path).unwrap();
+        match got.unwrap() {
+            TaskResult::ResumeImport(Ok(s)) => assert!(s.contains("Synthetic Candidate")),
+            _ => panic!("Wrong result from file import"),
+        }
+        assert!(rt.state.desk.profile.resume.is_empty());
+        assert!(rt.state.draft_preview.is_none());
+    }
+    #[test]
+    fn profile_and_outcome_update_without_submitting_or_calling_a_provider() {
+        let mut rt = Runtime::new(
+            State::preview(),
+            view,
+            SIZE,
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        click(&mut rt, "outcome-Offer");
+        assert_eq!(rt.state.desk.jobs[0].outcome, model::Outcome::Offer);
+        assert_eq!(rt.state.desk.jobs[0].stage, Stage::Ready);
+        assert!(rt.state.desk.jobs[0].submitted_on.is_empty());
+        click(&mut rt, "tab-Packet");
+        click(&mut rt, "packet-profile");
+        paste(
+            &mut rt,
+            "profile-resume",
+            "Built a fixture service for tests.",
+        );
+        click(&mut rt, "save-profile");
+        assert!(rt.state.profile_editor.is_none());
+        assert!(
+            rt.state
+                .desk
+                .resume_draft_prompt()
+                .unwrap()
+                .contains("fixture service")
+        );
+        assert!(rt.state.pending.is_none());
+    }
     #[test]
     fn demo_onboarding_board_and_manual_stage_move() {
         let mut s = State::from_desk(Desk::default());
