@@ -3,6 +3,7 @@
 mod auth;
 mod claude;
 mod model;
+mod profile_ui;
 
 use model::{Desk, Job, Stage, discover_greenhouse, import_greenhouse, open_job};
 use rune::{
@@ -89,6 +90,13 @@ impl Provider {
         }
     }
 }
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum DraftIntent {
+    #[default]
+    Application,
+    Resume,
+}
+
 enum TaskResult {
     Import(Result<Job, String>),
     Discovery(Result<Vec<Job>, String>),
@@ -111,11 +119,13 @@ struct State {
     discover: bool,
     keywords: TextEdit,
     discoveries: Vec<Job>,
+    profile_editor: Option<profile_ui::Editor>,
     account_open: bool,
     account_checked: bool,
     account: Option<auth::Account>,
     provider_tab: Provider,
     draft_provider: Provider,
+    draft_intent: DraftIntent,
     claude_account: Option<claude::Account>,
     claude_checked: bool,
     claude_key: TextEdit,
@@ -151,11 +161,13 @@ impl State {
             discover: false,
             keywords: TextEdit::new(""),
             discoveries: Vec::new(),
+            profile_editor: None,
             account_open: false,
             account_checked: false,
             account: None,
             provider_tab: Provider::ChatGpt,
             draft_provider: Provider::ChatGpt,
+            draft_intent: DraftIntent::Application,
             claude_account: None,
             claude_checked: false,
             claude_key: TextEdit::new("").secure(),
@@ -428,12 +440,14 @@ impl State {
             return;
         }
         self.draft_provider = provider;
+        self.draft_intent = DraftIntent::Application;
         self.draft_output = None;
         self.draft_preview = self.selected.and_then(|i| self.desk.packet(i));
     }
 
     fn send_draft(&mut self) {
         let provider = self.draft_provider;
+        let intent = self.draft_intent;
         if !self.can_draft(provider) || self.pending.is_some() {
             return;
         }
@@ -443,9 +457,11 @@ impl State {
         self.run_in_background(
             &format!("Drafting with {}…", provider.name()),
             move || {
-                TaskResult::Draft(match provider {
-                    Provider::ChatGpt => auth::draft_packet(&packet),
-                    Provider::Claude => claude::draft_packet(&packet),
+                TaskResult::Draft(match (provider, intent) {
+                    (Provider::ChatGpt, DraftIntent::Application) => auth::draft_packet(&packet),
+                    (Provider::Claude, DraftIntent::Application) => claude::draft_packet(&packet),
+                    (Provider::ChatGpt, DraftIntent::Resume) => auth::draft_resume(&packet),
+                    (Provider::Claude, DraftIntent::Resume) => claude::draft_resume(&packet),
                 })
             },
         );
@@ -1097,7 +1113,19 @@ fn packet(s: &State) -> El {
     col()
         .gap(11.0)
         .w_full()
-        .child(label("Prepare your packet", 17.0, 700.0, INK))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(label("Prepare your packet", 17.0, 700.0, INK))
+                .child(spacer())
+                .child(button(
+                    "packet-profile",
+                    "Profile",
+                    false,
+                    State::open_profile,
+                )),
+        )
         .child(paragraph(
             "Use examples from your own work. Your notes only leave this app if you share them.",
             13.0,
@@ -1255,7 +1283,7 @@ fn inspector(s: &State) -> El {
         ));
     }
     let body = match s.tab {
-        Tab::Overview => overview(j, s.demo),
+        Tab::Overview => overview(j, s.demo).child(profile_ui::outcomes(j)),
         Tab::Packet => packet(s),
         Tab::FollowUp => followup(s),
     };
@@ -1314,8 +1342,9 @@ fn board(s: &State) -> El {
                     })
                     .child(label(j.title.clone(), 12.0, 630.0, INK).w_full().wrap())
                     .child(paragraph(j.company.clone(), 11.0, DIM))
+                    .children(profile_ui::outcome_badge(j))
                     .children(
-                        (!j.follow_up.is_empty())
+                        (!j.follow_up.is_empty() && j.outcome == model::Outcome::None)
                             .then(|| label("Follow-up noted", 10.0, 580.0, MINT)),
                     ),
             );
@@ -1718,7 +1747,7 @@ fn draft_dialog(s: &State) -> El {
         .cloned()
         .unwrap_or_default();
     let mut card = modal("draft-dialog", 630.0, dismiss)
-        .child(label(if drafting { "Review what you’ll send" } else { "Review your draft" }, 23.0, 710.0, INK))
+        .child(label(if drafting { "Review what you’ll send" } else if s.draft_intent == DraftIntent::Resume { "Review your résumé draft" } else { "Review your draft" }, 23.0, 710.0, INK))
         .child(paragraph(if drafting { format!("Send this exact packet to {} only if you’re comfortable sharing it. No employer sees it, and nothing is submitted.", s.draft_provider.recipient()) }
             else { "Check every claim. This draft hasn’t been saved or sent to any employer.".into() }, 13.0, SOFT))
         .child(col().w_full().padding(10.0).fill(INSET).radius(8.0).border(1.0, STROKE)
@@ -1815,6 +1844,9 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .children(
                     (!s.demo).then(|| button("account", "Providers", false, State::show_account)),
                 )
+                .children(
+                    (!s.demo).then(|| button("profile", "Profile", false, State::open_profile)),
+                )
                 .child(button("add-role", "+ Add role", true, |s| {
                     s.add_open = true;
                     s.error = false;
@@ -1833,6 +1865,9 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         )
         .child(rule())
         .child(status_bar(s));
+    if let Some(profile) = profile_ui::dialog(s) {
+        root = root.child(profile);
+    }
     if s.add_open {
         root = root.child(dialog(s));
     }
@@ -1883,6 +1918,16 @@ fn main() {
             ("onboarding", |s| {
                 *s = State::from_desk(Desk::default());
                 s.onboarding = true;
+            }),
+            ("profile", |s| {
+                *s = State::preview();
+                s.open_profile();
+            }),
+            ("outcomes", |s| {
+                *s = State::preview();
+                s.desk.set_outcome(0, model::Outcome::Offer);
+                s.desk.set_outcome(2, model::Outcome::Rejected);
+                s.screen = Screen::Board;
             }),
             ("claude-setup", |s| {
                 *s = State::from_desk(Desk::default());
@@ -1945,6 +1990,39 @@ mod tests {
         click(&mut rt, "provider-chatgpt");
         assert!(rt.state.claude_key.text.is_empty());
         assert!(rt.state.account.is_some() && rt.state.claude_account.is_none());
+        assert!(rt.state.pending.is_none());
+    }
+    #[test]
+    fn profile_and_outcome_update_without_submitting_or_calling_a_provider() {
+        let mut rt = Runtime::new(
+            State::preview(),
+            view,
+            SIZE,
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        click(&mut rt, "outcome-Offer");
+        assert_eq!(rt.state.desk.jobs[0].outcome, model::Outcome::Offer);
+        assert_eq!(rt.state.desk.jobs[0].stage, Stage::Ready);
+        assert!(rt.state.desk.jobs[0].submitted_on.is_empty());
+        click(&mut rt, "tab-Packet");
+        click(&mut rt, "packet-profile");
+        paste(
+            &mut rt,
+            "profile-resume",
+            "Built a fixture service for tests.",
+        );
+        click(&mut rt, "save-profile");
+        assert!(rt.state.profile_editor.is_none());
+        assert!(
+            rt.state
+                .desk
+                .resume_draft_prompt()
+                .unwrap()
+                .contains("fixture service")
+        );
         assert!(rt.state.pending.is_none());
     }
     #[test]
