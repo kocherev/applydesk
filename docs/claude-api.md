@@ -31,3 +31,7 @@ does not allow third-party apps to collect Claude.ai logins or use consumer
 plan tokens on their users' behalf. This app does not accept Claude Code
 setup tokens or read credentials from existing Anthropic apps. No Anthropic
 SDK or artwork is vendored.
+
+## Use your subscription manually
+
+Copy a packet from ApplyDesk and paste it yourself in Claude’s own interface if you prefer to use your existing subscription. The app does not place the packet in a URL or send it on your behalf. Anthropic also allows platforms to run its unmodified Claude Code binary in certain cases under its Commercial Terms. ApplyDesk does not bundle or invoke Claude Code, and does not collect setup tokens.
