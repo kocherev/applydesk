@@ -4,6 +4,7 @@ mod auth;
 mod claude;
 mod model;
 mod profile_ui;
+mod resume_import;
 
 use model::{Desk, Job, Stage, discover_greenhouse, import_greenhouse, open_job};
 use rune::{
@@ -102,6 +103,7 @@ enum TaskResult {
     Discovery(Result<Vec<Job>, String>),
     Account(Result<Option<auth::Account>, String>),
     ClaudeAccount(Result<Option<claude::Account>, String>),
+    ResumeImport(Result<String, String>),
     Draft(Result<String, String>),
 }
 
@@ -591,6 +593,22 @@ fn poll(s: &mut State, _: f64, _: &mut Tx) -> bool {
             s.claude_account = account;
         }
         Some(TaskResult::ClaudeAccount(Err(err))) => s.show_error(err),
+        Some(TaskResult::ResumeImport(Ok(text))) => {
+            if let Some(editor) = &mut s.profile_editor {
+                if editor.resume.text.trim().is_empty() {
+                    editor.resume = TextEdit::new(&text);
+                    s.notice = "Text imported. Review it before saving.".into();
+                } else {
+                    s.show_error("Kept your edited text. Clear it before importing a replacement.");
+                }
+            }
+        }
+        Some(TaskResult::ResumeImport(Err(err))) => {
+            if s.profile_editor.is_some() {
+                s.show_error(err);
+            }
+        }
+
         Some(TaskResult::Draft(Ok(draft))) => {
             s.draft_output = Some(draft);
             s.draft_preview = None;
@@ -1991,6 +2009,44 @@ mod tests {
         assert!(rt.state.claude_key.text.is_empty());
         assert!(rt.state.account.is_some() && rt.state.claude_account.is_none());
         assert!(rt.state.pending.is_none());
+    }
+    #[test]
+    fn pdf_picker_reads_the_chosen_file_and_never_calls_a_provider() {
+        let mut rt = Runtime::new(
+            State::preview(),
+            view,
+            SIZE,
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        click(&mut rt, "tab-Packet");
+        click(&mut rt, "packet-profile");
+        click(&mut rt, "import-resume");
+        assert!(rt.file_dialog().is_some());
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.pending.is_none());
+        let path =
+            std::env::temp_dir().join(format!("applydesk-chooser-{}.pdf", std::process::id()));
+        std::fs::write(&path, crate::resume_import::tests::pdf(true)).unwrap();
+        click(&mut rt, "import-resume");
+        rt.resolve_file_dialog(Some(path.clone())).unwrap();
+        rt.frame(1.0 / 60.0);
+        let got = rt
+            .state
+            .pending
+            .take()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(5));
+        std::fs::remove_file(path).unwrap();
+        match got.unwrap() {
+            TaskResult::ResumeImport(Ok(s)) => assert!(s.contains("Synthetic Candidate")),
+            _ => panic!("Wrong result from file import"),
+        }
+        assert!(rt.state.desk.profile.resume.is_empty());
+        assert!(rt.state.draft_preview.is_none());
     }
     #[test]
     fn profile_and_outcome_update_without_submitting_or_calling_a_provider() {

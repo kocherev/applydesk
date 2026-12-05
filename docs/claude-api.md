@@ -35,3 +35,7 @@ SDK or artwork is vendored.
 ## Use your subscription manually
 
 Copy a packet from ApplyDesk and paste it yourself in Claude’s own interface if you prefer to use your existing subscription. The app does not place the packet in a URL or send it on your behalf. Anthropic also allows platforms to run its unmodified Claude Code binary in certain cases under its Commercial Terms. ApplyDesk does not bundle or invoke Claude Code, and does not collect setup tokens.
+
+### Browser-based organization linking
+
+Anthropic documents [linked Console billing](https://platform.claude.com/docs/en/manage-claude/oauth-apps/linked-billing), a beta browser authorization. It requires a registered app and a backend operator service account. Subscribers without direct Claude API billing cannot link through that flow. This local preview doesn't include a hosted service or use linked billing.

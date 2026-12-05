@@ -37,8 +37,41 @@ impl Editor {
 
 impl State {
     pub(super) fn open_profile(&mut self) {
+        if self.pending.is_some() {
+            return;
+        }
         self.profile_editor = Some(Editor::from(&self.desk.profile));
         self.error = false;
+    }
+
+    fn import_resume(&mut self, tx: &mut Tx) {
+        if self.pending.is_some() || self.profile_editor.is_none() {
+            return;
+        }
+        if self
+            .profile_editor
+            .as_ref()
+            .is_some_and(|e| !e.resume.text.trim().is_empty())
+        {
+            self.show_error("Clear the résumé box before importing a replacement.");
+            return;
+        }
+        let options = rune::FileDialogOptions {
+            title: "Choose a résumé or LinkedIn PDF".into(),
+            ..Default::default()
+        }
+        .filter("PDF", &["pdf"])
+        .add_to_recent(false);
+        tx.open_file(options, |s: &mut State, result, _| match result {
+            Ok(Some(path)) if s.profile_editor.is_some() => s
+                .run_in_background("Reading the chosen PDF on this Mac…", move || {
+                    TaskResult::ResumeImport(crate::resume_import::read_resume_pdf(&path))
+                }),
+            Ok(_) => {}
+            Err(_) => {
+                s.show_error("Could not open the file picker. You can paste the text instead.")
+            }
+        });
     }
 
     fn close_profile(&mut self) {
@@ -47,6 +80,9 @@ impl State {
     }
 
     fn keep_profile(&mut self) -> bool {
+        if self.pending.is_some() {
+            return false;
+        }
         let Some(edit) = &self.profile_editor else {
             return false;
         };
@@ -122,7 +158,10 @@ pub(super) fn dialog(s: &State) -> Option<El> {
     }
     let card=modal("profile-dialog", 550.0, State::close_profile)
         .child(label("Your background", 22.0, 700.0, INK))
-        .child(paragraph("Paste a résumé or write a few facts. Add search preferences only if you know them.", 13.0, SOFT))
+        .child(paragraph("Import a résumé or LinkedIn PDF, paste text, or write a few facts.", 13.0, SOFT))
+        .child(row().gap(8.0).center_y()
+            .child(button_tx("import-resume", "Import PDF", false, State::import_resume))
+            .child(label("Read on this Mac only", 11.0, 540.0, DIM)))
         .child(col().gap(7.0).w_full()
             .child(note_field("profile-resume", "Résumé text · optional", &edit.resume, "Paste plain text from your current résumé", |s| &mut s.profile_editor.as_mut().unwrap().resume))
             .child(note_field("profile-facts", "Work facts · optional", &edit.facts, "What you did, where you did it, and one result", |s| &mut s.profile_editor.as_mut().unwrap().facts))
@@ -138,7 +177,7 @@ pub(super) fn dialog(s: &State) -> Option<El> {
                 .children(s.can_draft(Provider::ChatGpt).then(|| button("resume-chatgpt", "Review résumé for ChatGPT", false, |s| s.review_resume(Provider::ChatGpt))))
                 .children(s.can_draft(Provider::Claude).then(|| button("resume-claude", "Review résumé for Claude", false, |s| s.review_resume(Provider::Claude))))
         }))
-        .children(s.error.then(|| paragraph(s.notice.clone(), 12.0, ERROR)))
+        .children((s.error || s.pending.is_some()).then(|| paragraph(s.notice.clone(), 12.0, if s.error { ERROR } else { SOFT })))
         .child(row().gap(7.0)
             .child(button_tx("copy-resume-prompt", "Copy résumé prompt", false, State::copy_resume_prompt))
             .child(spacer())

@@ -21,3 +21,5 @@ It does not create a submission date or count as a submission. Re-import updates
 listing information without clearing an existing outcome, stage, or private
 notes. Older workspaces load with an empty profile and open outcomes; archived
 applications stay archived.
+
+A user who doesn't have a résumé can import a [LinkedIn profile PDF](https://www.linkedin.com/help/linkedin/answer/a541960), where LinkedIn offers that export, or paste their Experience section. ApplyDesk reads selected PDFs on the Mac and places the extracted text in an editable field. It saves changes only when the user saves the profile. Scanned, locked and oversized files fall back to pasting text. Nothing is sent to a drafting provider until the user reviews and confirms the exact text. No LinkedIn sign-in or mailbox connection is needed.
