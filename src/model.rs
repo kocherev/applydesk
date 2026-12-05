@@ -1,3 +1,6 @@
+#[path = "discovery.rs"]
+pub mod discovery;
+
 use chrono::{Local, Utc};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -194,6 +197,9 @@ pub struct Job {
     pub company: String,
     pub location: String,
     pub url: String,
+    pub apply_url: String,
+    pub last_published: String,
+    pub workplace_type: String,
     pub first_published: String,
     pub updated_at: String,
     pub first_seen: String,
@@ -239,8 +245,8 @@ impl Job {
             }
         }
         Ok(Self {
-            id: greenhouse_key(url)
-                .map(|(b, i)| format!("gh:{b}:{i}"))
+            id: discovery::key_from_url(url)
+                .map(|key| key.to_string())
                 .unwrap_or_else(|_| format!("url:{key}")),
             title: title.trim().into(),
             company: company.trim().into(),
@@ -324,12 +330,21 @@ impl Desk {
         save().map_err(|e| format!("Could not save workspace: {e}"))
     }
     pub fn upsert(&mut self, mut job: Job) -> usize {
-        if let Some(i) = self.jobs.iter().position(|x| x.id == job.id) {
+        if let Some(i) = self.jobs.iter().position(|x| discovery::same_post(x, &job)) {
             let old = &self.jobs[i];
-            if job.first_published.is_empty() && !old.first_published.is_empty() {
-                return i;
+            for (incoming, saved) in [
+                (&mut job.first_published, &old.first_published),
+                (&mut job.last_published, &old.last_published),
+                (&mut job.updated_at, &old.updated_at),
+                (&mut job.location, &old.location),
+                (&mut job.apply_url, &old.apply_url),
+                (&mut job.workplace_type, &old.workplace_type),
+            ] {
+                if incoming.is_empty() {
+                    incoming.clone_from(saved);
+                }
             }
-            if job.questions.is_empty() && job.first_published.is_empty() {
+            if job.questions.is_empty() {
                 job.questions = old.questions.clone();
             }
             job.first_seen = old.first_seen.clone();
@@ -510,6 +525,7 @@ fn greenhouse_key(input: &str) -> Result<(String, String), String> {
 }
 #[derive(Deserialize)]
 struct RemoteJob {
+    id: Option<u64>,
     title: String,
     company_name: Option<String>,
     absolute_url: String,
@@ -538,6 +554,9 @@ struct RemoteField {
 fn parse_job(data: &[u8], board: &str, id: &str) -> Result<Job, String> {
     let r: RemoteJob = serde_json::from_slice(data)
         .map_err(|_| "Could not read the public job listing.".to_string())?;
+    if r.id.is_some_and(|returned| returned.to_string() != id) {
+        return Err("Employer returned a different posting ID.".into());
+    }
     Ok(Job {
         id: format!("gh:{board}:{id}"),
         title: r.title,
@@ -587,15 +606,8 @@ fn public_get(endpoint: &str) -> Result<Vec<u8>, String> {
 }
 
 pub fn import_greenhouse(input: &str) -> Result<Job, String> {
-    let (board, id) = greenhouse_key(input)?;
-    let host = clean_url(input)?.host_str().unwrap_or_default().to_string();
-    let api = if host.contains(".eu.") {
-        "boards-api.eu.greenhouse.io"
-    } else {
-        "boards-api.greenhouse.io"
-    };
-    let endpoint = format!("https://{api}/v1/boards/{board}/jobs/{id}?questions=true");
-    parse_job(&public_get(&endpoint)?, &board, &id)
+    let key = discovery::greenhouse_url_key(input)?;
+    discovery::import_discovered(&key.to_string())
 }
 
 #[derive(Deserialize)]
@@ -640,14 +652,19 @@ pub fn discover_greenhouse(board_or_url: &str, keywords: &str) -> Result<Vec<Job
     {
         return Err("Enter a Greenhouse board name, such as affirm.".into());
     }
-    let api = if eu {
-        "boards-api.eu.greenhouse.io"
-    } else {
-        "boards-api.greenhouse.io"
-    };
+    let api = discovery::greenhouse_host(eu);
     let data = public_get(&format!("https://{api}/v1/boards/{board}/jobs"))?;
+    parse_greenhouse_board(&data, &board, eu, keywords)
+}
+
+fn parse_greenhouse_board(
+    data: &[u8],
+    board: &str,
+    eu: bool,
+    keywords: &str,
+) -> Result<Vec<Job>, String> {
     let board_data: Board =
-        serde_json::from_slice(&data).map_err(|_| "Could not read the board.".to_string())?;
+        serde_json::from_slice(data).map_err(|_| "Could not read the board.".to_string())?;
     let keywords = keywords.to_lowercase();
     let words: Vec<_> = keywords.split_whitespace().collect();
     let mut jobs = board_data
@@ -661,19 +678,19 @@ pub fn discover_greenhouse(board_or_url: &str, keywords: &str) -> Result<Vec<Job
                 return None;
             }
             Some(Job {
-                id: format!("gh:{board}:{}", j.id),
+                id: discovery::JobKey::greenhouse(board, &j.id.to_string(), eu).to_string(),
                 title: post.title,
-                company: post.company_name.unwrap_or_else(|| board.clone()),
+                company: post.company_name.unwrap_or_else(|| board.to_owned()),
                 url: clean_url(&post.absolute_url).ok()?.into(),
                 location,
                 first_seen: date(),
                 updated_at: post.updated_at.unwrap_or_default(),
+                first_published: post.first_published.unwrap_or_default(),
                 ..Job::default()
             })
         })
         .collect::<Vec<_>>();
     jobs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(a.title.cmp(&b.title)));
-    jobs.truncate(30);
     Ok(jobs)
 }
 
