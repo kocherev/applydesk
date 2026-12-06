@@ -1951,54 +1951,139 @@ fn board(s: &State, width: f32) -> El {
 }
 
 fn onboarding(width: f32, inset: f32) -> El {
-    let page = col()
-        .w((width - 56.0).min(530.0))
-        .padding(28.0)
-        .gap(16.0)
-        .radius(20.0)
+    let lane = |stage: Stage, title: &str, company: &str, glyph: &str, tint: Color| {
+        col()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(8.0)
+            .child(pill(stage.label(), stage_tone(stage)))
+            .child(
+                col()
+                    .w_full()
+                    .min_h(104.0)
+                    .gap(6.0)
+                    .padding(9.0)
+                    .radius(9.0)
+                    .continuous_corners()
+                    .border(1.0, STROKE.alpha(0.75))
+                    .fill(PANEL.alpha(0.94))
+                    .child(
+                        row()
+                            .size(21.0, 21.0)
+                            .center()
+                            .radius(6.0)
+                            .fill(tint.alpha(0.11))
+                            .child(label(glyph, 11.0, 650.0, tint)),
+                    )
+                    .child(label(title, 12.0, 610.0, INK).w_full().wrap())
+                    .child(paragraph(company, 11.0, SOFT)),
+            )
+    };
+    let preview = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .radius(16.0)
         .continuous_corners()
-        .fill(BG.alpha(0.94))
-        .border(1.0, Color::WHITE.alpha(0.85))
-        .shadow(10.0, 30.0, Color::BLACK.alpha(0.10))
-        .child(label("Your job search", 29.0, 640.0, INK))
+        .fill(PANEL.alpha(0.71))
+        .border(1.0, Color::WHITE.alpha(0.90))
+        .shadow(8.0, 28.0, Color::BLACK.alpha(0.09))
         .child(
             row()
-                .gap(8.0)
-                .flex_wrap()
-                .child(button_tx("start-find", "Find roles", true, |s, tx| {
-                    s.start_with_search();
-                    if s.add_open {
-                        tx.focus("keywords", true);
-                    }
-                }))
-                .child(button("open-demo", "Try demo", false, State::start_demo))
+                .w_full()
+                .h(43.0)
+                .px(14.0)
+                .gap(7.0)
+                .center_y()
+                .child(icon(&BOARD, 15.0, SOFT))
+                .child(label("Application board", 12.0, 610.0, INK))
                 .child(spacer())
-                .child(button(
-                    "start-fresh",
-                    "Open workspace",
-                    false,
-                    State::start_fresh,
+                .child(label("Sample", 11.0, 480.0, SOFT)),
+        )
+        .child(rule())
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .padding(12.0)
+                .fill(INSET.alpha(0.55))
+                .child(lane(
+                    Stage::Found,
+                    "Product Engineer",
+                    "Northstar",
+                    "N",
+                    rgb(0x526880),
+                ))
+                .child(lane(
+                    Stage::Ready,
+                    "UX Engineer",
+                    "Fieldwork",
+                    "F",
+                    rgb(0x795b83),
+                ))
+                .child(lane(
+                    Stage::Applied,
+                    "Design Engineer",
+                    "Forma Studio",
+                    "F",
+                    MINT,
                 )),
         )
         .child(rule())
         .child(
             row()
                 .w_full()
-                .gap(12.0)
+                .h(45.0)
+                .px(14.0)
+                .gap(8.0)
                 .center_y()
-                .child(col().grow(1.0).min_w(0.0).child(label(
-                    "No account needed",
-                    12.0,
-                    530.0,
-                    SOFT,
-                )))
-                .child(button(
-                    "start-chatgpt",
-                    "Connect ChatGPT",
-                    false,
-                    State::start_with_chatgpt,
-                )),
+                .child(icon(&MAIL, 15.0, SOFT))
+                .child(label("Follow up", 12.0, 600.0, INK))
+                .child(spacer())
+                .child(label("Forma Studio · Dec 14", 11.0, 470.0, SOFT)),
         );
+
+    let intro = col()
+        .w(if width < 840.0 { 280.0 } else { 322.0 })
+        .gap(15.0)
+        .child(label("Your job search", 32.0, 650.0, INK).w_full().wrap())
+        .child(paragraph(
+            "Find roles, prepare a tailored application, and keep track of who to follow up with.",
+            15.0,
+            SOFT,
+        ))
+        .child(
+            row()
+                .gap(8.0)
+                .child(button_tx("start-find", "Find roles", true, |s, tx| {
+                    s.start_with_search();
+                    if s.add_open {
+                        tx.focus("keywords", true);
+                    }
+                }))
+                .child(button("open-demo", "Try demo", false, State::start_demo)),
+        )
+        .child(
+            row()
+                .gap(3.0)
+                .flex_wrap()
+                .child(
+                    button("start-fresh", "Open workspace", false, State::start_fresh)
+                        .fill(Color::TRANSPARENT)
+                        .border(1.0, Color::TRANSPARENT),
+                )
+                .child(
+                    button(
+                        "start-chatgpt",
+                        "Connect ChatGPT",
+                        false,
+                        State::start_with_chatgpt,
+                    )
+                    .fill(Color::TRANSPARENT)
+                    .border(1.0, Color::TRANSPARENT),
+                ),
+        )
+        .child(label("No account needed", 11.0, 470.0, SOFT));
+
     col()
         .w_full()
         .h_full()
@@ -2015,7 +2100,16 @@ fn onboarding(width: f32, inset: f32) -> El {
                 .child(icon(&STACK, 15.0, SOFT))
                 .child(label("ApplyDesk", 12.5, 590.0, INK)),
         )
-        .child(col().w_full().grow(1.0).min_h(0.0).center().child(page))
+        .child(
+            col().w_full().grow(1.0).min_h(0.0).center().child(
+                row()
+                    .w((width - 56.0).min(918.0))
+                    .gap(if width < 840.0 { 22.0 } else { 48.0 })
+                    .center_y()
+                    .child(intro)
+                    .child(preview),
+            ),
+        )
 }
 
 fn scrim(key: &'static str, card: El) -> El {
