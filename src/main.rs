@@ -1753,8 +1753,8 @@ fn inspector(s: &State, width: f32) -> El {
     let apply_url = j.apply_url.clone();
     let document = col()
         .w(width)
-        .gap(16.0)
-        .py(21.0)
+        .gap(12.0)
+        .py(18.0)
         .child(
             col()
                 .w_full()
