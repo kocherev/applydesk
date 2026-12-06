@@ -22,9 +22,13 @@ The role list and stage filters share one sidebar. Selecting a role opens its do
 
 The 42-point title band reserves the system-reported inset for the native traffic lights and supports window dragging. The sidebar uses Rune’s system sidebar material, and the first-run window uses its Glass material over a transparent window. On macOS 26 and later, Glass uses AppKit’s glass view; earlier versions use Rune’s AppKit visual-effect fallback. The renderer uses a warm neutral fallback in a headless render. Role text sits on an opaque warm neutral; the welcome text sits on a nearly opaque card to keep the text steady against variable backdrops. A single hairline separates the sidebar and another separates the document toolbar. Selection uses a quiet neutral fill. Stage color appears in small marks and their labels.
 
+## Copy
+
+Keep only what helps someone act, understand a state, or give informed consent. Omit repeated headings, generic instructions, and rows with no data. Keep the actual source, actionable errors, and the exact sharing and submission boundaries.
+
 ## First run
 
-“Find my first role” opens the role-and-location search directly. “Open workspace” keeps the board empty, and “Try demo” uses fictional applications without writing workspace data. ChatGPT setup is visible but optional. Opening setup only presents the consent and connection choices; it does not authorize the account or transmit a résumé. No motion is required to read or act on the welcome screen. The native backdrop still needs a visual check against two materially different windows; a headless screenshot shows layout and fallback only.
+“Find roles” opens the role-and-location search directly. “Open workspace” keeps the board empty, and “Try demo” uses fictional applications without writing workspace data. ChatGPT setup is visible but optional. Opening setup only presents the consent and connection choices; it does not authorize the account or transmit a résumé. No motion is required to read or act on the welcome screen. The native backdrop still needs a visual check against two materially different windows; a headless screenshot shows layout and fallback only.
 
 ## Reference
 

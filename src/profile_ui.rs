@@ -178,12 +178,7 @@ pub(super) fn dialog(s: &State, window_height: f32) -> Option<El> {
     }
     let card = modal("profile-dialog", 550.0, State::close_profile)
         .labelled_by("profile-dialog-heading")
-        .child(label("Your background", 22.0, 680.0, INK).key("profile-dialog-heading"))
-        .child(paragraph(
-            "Add a résumé or a few work facts for tailored drafts. Everything here is optional.",
-            13.0,
-            SOFT,
-        ))
+        .child(label("Work profile", 22.0, 680.0, INK).key("profile-dialog-heading"))
         .child(
             row()
                 .w_full()
@@ -196,12 +191,7 @@ pub(super) fn dialog(s: &State, window_height: f32) -> Option<El> {
                     false,
                     State::import_resume,
                 ))
-                .child(label(
-                    "Résumé or LinkedIn PDF · read on this Mac",
-                    11.0,
-                    520.0,
-                    SOFT,
-                )),
+                .child(label("Processed on this Mac", 11.0, 520.0, SOFT)),
         )
         .child(
             col()
@@ -224,15 +214,10 @@ pub(super) fn dialog(s: &State, window_height: f32) -> Option<El> {
                 ))
                 .child(field(
                     "profile-linkedin",
-                    "LinkedIn reference",
+                    "LinkedIn · reference only",
                     &edit.linkedin,
                     "https://www.linkedin.com/in/your-name/",
                     |s| &mut s.profile_editor.as_mut().unwrap().linkedin,
-                ))
-                .child(paragraph(
-                    "Reference only. ApplyDesk doesn’t open or share this link.",
-                    11.0,
-                    DIM,
                 ))
                 .child(rule())
                 .child(label("Search preferences", 12.0, 630.0, INK))
@@ -310,27 +295,20 @@ pub(super) fn dialog(s: &State, window_height: f32) -> Option<El> {
 }
 
 pub(super) fn outcomes(j: &Job) -> El {
-    let mut first = row().gap(4.0).w_full();
-    let mut second = row().gap(4.0).w_full();
-    for (index, outcome) in Outcome::ALL.iter().copied().enumerate() {
-        let choice = active_choice(
+    let mut choices = row().gap(4.0).w_full().flex_wrap();
+    for outcome in Outcome::ALL.iter().copied() {
+        choices = choices.child(active_choice(
             format!("outcome-{}", outcome.label()),
             outcome.label(),
             j.outcome == outcome,
             move |s| s.choose_outcome(outcome),
-        );
-        if index < 3 {
-            first = first.child(choice);
-        } else {
-            second = second.child(choice);
-        }
+        ));
     }
     col()
-        .gap(6.0)
+        .gap(4.0)
         .w_full()
         .child(label("Outcome", 12.0, 660.0, INK))
-        .child(first)
-        .child(second)
+        .child(choices)
 }
 
 pub(super) fn outcome_badge(j: &Job) -> Option<El> {

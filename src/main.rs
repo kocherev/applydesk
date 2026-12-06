@@ -1333,14 +1333,12 @@ fn overview(j: &Job, demo: bool) -> El {
     } else {
         model::discovery::listing_source(j)
     };
-    let fit_summary = if j.found_for_role.is_empty() {
-        "No search match recorded.".into()
-    } else {
+    let fit_summary = (!j.found_for_role.is_empty()).then(|| {
         format!(
-            "Found for “{}” in “{}”. {}",
+            "Matched “{}” in “{}”. {}",
             j.found_for_role, j.found_for_location, j.found_location_note
         )
-    };
+    });
     let mut fields = col().w_full();
     for (i, question) in j.questions.iter().enumerate() {
         fields = fields
@@ -1368,11 +1366,7 @@ fn overview(j: &Job, demo: bool) -> El {
             .child(rule());
     }
     if j.questions.is_empty() {
-        fields = fields.child(paragraph(
-            "Open the employer form to check its requirements.",
-            13.0,
-            SOFT,
-        ));
+        fields = fields.child(paragraph("Form fields not verified.", 13.0, SOFT));
     }
     let mut dates = row().w_full().gap(14.0).flex_wrap();
     for (title, value) in [
@@ -1381,6 +1375,9 @@ fn overview(j: &Job, demo: bool) -> El {
         ("Updated", &j.updated_at),
         ("First seen", &j.first_seen),
     ] {
+        if value.is_empty() {
+            continue;
+        }
         dates = dates.child(
             col()
                 .gap(3.0)
@@ -1407,16 +1404,20 @@ fn overview(j: &Job, demo: bool) -> El {
                         .gap(8.0)
                         .flex_wrap()
                         .center_y()
-                        .child(label("Source and fit", 14.0, 620.0, INK))
+                        .child(label(
+                            if fit_summary.is_some() {
+                                "Source and fit"
+                            } else {
+                                "Source"
+                            },
+                            14.0,
+                            620.0,
+                            INK,
+                        ))
                         .child(spacer())
                         .child(pill(source, SOFT)),
                 )
-                .child(paragraph(fit_summary, 13.0, INK))
-                .child(paragraph(
-                    "Search match is not a qualification or work-authorization check.",
-                    12.0,
-                    DIM,
-                ))
+                .children(fit_summary.map(|fit| paragraph(fit, 13.0, INK)))
                 .children((!demo).then(|| {
                     row().w_full().child(button(
                         "ask-fit",
@@ -1444,20 +1445,7 @@ fn overview(j: &Job, demo: bool) -> El {
                     SOFT,
                 ))
         }))
-        .child(
-            col()
-                .gap(3.0)
-                .child(label("Application checklist", 17.0, 620.0, INK))
-                .child(paragraph(
-                    if demo {
-                        "Example questions from this fictional posting."
-                    } else {
-                        "Check the live employer form before submitting."
-                    },
-                    12.0,
-                    DIM,
-                )),
-        )
+        .child(label("Form fields", 15.0, 620.0, INK))
         .child(fields)
 }
 
@@ -1467,32 +1455,18 @@ fn packet(s: &State) -> El {
     col()
         .gap(12.0)
         .w_full()
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.0)
-                .child(label("Application packet", 17.0, 700.0, INK))
-                .child(spacer())
-                .child(button(
-                    "packet-profile",
-                    "Edit profile",
-                    false,
-                    State::open_profile,
-                )),
-        )
         .child(note_field(
             "evidence",
-            "Work examples · shared across roles",
+            "Work examples · shared",
             &s.evidence,
-            "What you built, what you owned, and what changed",
+            "What you built and what changed",
             |s| &mut s.evidence,
         ))
         .child(note_field(
             "role-notes",
-            "Notes for this role",
+            "Role notes",
             &s.notes,
-            "Why it fits, draft answers, and which résumé to use",
+            "Draft answers or notes",
             |s| &mut s.notes,
         ))
         .child(
@@ -1519,72 +1493,59 @@ fn packet(s: &State) -> El {
                     },
                     false,
                     State::save_evidence,
+                ))
+                .child(button(
+                    "packet-profile",
+                    "Edit profile",
+                    false,
+                    State::open_profile,
                 )),
         )
-        .child(rule())
-        .child(
-            col()
-                .gap(6.0)
-                .w_full()
-                .child(label("Draft with AI", 12.0, 630.0, INK))
-                .child(paragraph(
-                    if s.demo {
-                        "Leave demo mode to connect a provider."
-                    } else {
-                        "Review what will be shared before sending anything to a provider."
-                    },
-                    12.0,
-                    SOFT,
-                ))
-                .child(
-                    row()
-                        .gap(8.0)
-                        .flex_wrap()
-                        .children(chatgpt.then(|| {
-                            button("review-draft", "Review for ChatGPT", false, |s| {
-                                s.review_draft(Provider::ChatGpt)
-                            })
-                        }))
-                        .children(claude.then(|| {
-                            button("review-claude", "Review for Claude", false, |s| {
-                                s.review_draft(Provider::Claude)
-                            })
-                        }))
-                        .children((!s.demo && !chatgpt && !claude).then(|| {
-                            button(
-                                "packet-providers",
-                                "Connect a provider",
-                                false,
-                                State::show_account,
-                            )
-                        })),
-                ),
-        )
+        .children((!s.demo).then(|| rule()))
+        .children((!s.demo).then(|| {
+            col().gap(6.0).w_full().child(
+                row()
+                    .gap(8.0)
+                    .flex_wrap()
+                    .children(chatgpt.then(|| {
+                        button("review-draft", "Review for ChatGPT", false, |s| {
+                            s.review_draft(Provider::ChatGpt)
+                        })
+                    }))
+                    .children(claude.then(|| {
+                        button("review-claude", "Review for Claude", false, |s| {
+                            s.review_draft(Provider::Claude)
+                        })
+                    }))
+                    .children((!s.demo && !chatgpt && !claude).then(|| {
+                        button(
+                            "packet-providers",
+                            "Connect a provider",
+                            false,
+                            State::show_account,
+                        )
+                    })),
+            )
+        }))
 }
 
 fn followup(s: &State) -> El {
     let draft = s.selected.and_then(|i| s.desk.follow_up_draft(i));
-    let hint = if draft.is_some() {
-        "The draft is copied for you to edit and send. ApplyDesk won’t contact anyone."
-    } else {
-        "These notes are for you. ApplyDesk won’t send messages or reminders."
-    };
     col()
         .gap(12.0)
         .w_full()
-        .child(label("Follow-up", 17.0, 700.0, INK))
         .child(note_field(
             "contacts",
             "Who to contact",
             &s.contacts,
-            "Name, contact details, and what you discussed",
+            "Name and contact details",
             |s| &mut s.contacts,
         ))
         .child(note_field(
             "follow-up",
             "Next step",
             &s.follow_up,
-            "When to follow up and what to send or prepare",
+            "When and what to send",
             |s| &mut s.follow_up,
         ))
         .child(
@@ -1613,7 +1574,6 @@ fn followup(s: &State) -> El {
                     })
                 })),
         )
-        .child(paragraph(hint, 12.0, SOFT))
 }
 
 fn status_bar(s: &State) -> El {
@@ -1674,17 +1634,6 @@ fn inspector(s: &State, width: f32) -> El {
                     24.0,
                     590.0,
                     INK,
-                ))
-                .child(paragraph(
-                    if empty {
-                        "Search by role and location, or save a posting you already found."
-                    } else if s.search.text.trim().is_empty() {
-                        "Select a saved role in the sidebar."
-                    } else {
-                        "Select a search result in the sidebar or clear the search."
-                    },
-                    14.0,
-                    SOFT,
                 ))
                 .children(empty.then(|| {
                     row()
@@ -1914,19 +1863,8 @@ fn board(s: &State, width: f32) -> El {
         .min_h(0.0)
         .padding(18.0)
         .gap(14.0)
-        .child(
-            col()
-                .gap(5.0)
-                .child(label("Application board", 25.0, 590.0, INK))
-                .child(paragraph(
-                    if s.search.text.trim().is_empty() {
-                        "Open a role to review it or change its stage."
-                    } else {
-                        "Showing saved roles that match your sidebar search."
-                    },
-                    13.0,
-                    SOFT,
-                )),
+        .children(
+            (!s.search.text.trim().is_empty()).then(|| label("Search results", 13.0, 590.0, SOFT)),
         )
         .child(if compact {
             columns.scroll(ScrollSpec::default()).grow(1.0).min_h(0.0)
@@ -1936,20 +1874,6 @@ fn board(s: &State, width: f32) -> El {
 }
 
 fn onboarding(width: f32, inset: f32) -> El {
-    let step = |shape: &'static rune::Icon, title: &str, description: &str| {
-        col()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(6.0)
-            .child(
-                row()
-                    .gap(6.0)
-                    .center_y()
-                    .child(icon(shape, 15.0, SOFT))
-                    .child(label(title, 13.0, 590.0, INK)),
-            )
-            .child(paragraph(description, 13.0, SOFT))
-    };
     let page = col()
         .w((width - 56.0).min(530.0))
         .padding(28.0)
@@ -1959,62 +1883,17 @@ fn onboarding(width: f32, inset: f32) -> El {
         .fill(BG.alpha(0.94))
         .border(1.0, Color::WHITE.alpha(0.85))
         .shadow(10.0, 30.0, Color::BLACK.alpha(0.10))
-        .child(
-            row()
-                .size(38.0, 38.0)
-                .center()
-                .radius(11.0)
-                .continuous_corners()
-                .fill(PANEL)
-                .border(1.0, STROKE)
-                .child(icon(&STACK, 21.0, INK)),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(6.0)
-                .child(
-                    label("Your job search, in one place.", 29.0, 640.0, INK)
-                        .w_full()
-                        .wrap(),
-                )
-                .child(paragraph(
-                    "Find roles, tailor your application, and track what happens after you apply.",
-                    15.0,
-                    SOFT,
-                )),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(12.0)
-                .px(12.0)
-                .py(10.0)
-                .radius(10.0)
-                .fill(INSET.alpha(0.68))
-                .child(step(
-                    &FOLDER,
-                    "Find",
-                    "Search employer boards or add a link.",
-                ))
-                .child(step(&FILE, "Prepare", "Tailor your résumé and answers."))
-                .child(step(&BOARD, "Track", "Log replies and plan follow-ups.")),
-        )
+        .child(label("Your job search", 29.0, 640.0, INK))
         .child(
             row()
                 .gap(8.0)
                 .flex_wrap()
-                .child(button_tx(
-                    "start-find",
-                    "Find my first role",
-                    true,
-                    |s, tx| {
-                        s.start_with_search();
-                        if s.add_open {
-                            tx.focus("keywords", true);
-                        }
-                    },
-                ))
+                .child(button_tx("start-find", "Find roles", true, |s, tx| {
+                    s.start_with_search();
+                    if s.add_open {
+                        tx.focus("keywords", true);
+                    }
+                }))
                 .child(button("open-demo", "Try demo", false, State::start_demo))
                 .child(spacer())
                 .child(button(
@@ -2034,13 +1913,7 @@ fn onboarding(width: f32, inset: f32) -> El {
                     col()
                         .grow(1.0)
                         .min_w(0.0)
-                        .gap(2.0)
-                        .child(label("No account required", 13.0, 580.0, INK))
-                        .child(paragraph(
-                            "Connect ChatGPT if you want help drafting. You review what gets sent.",
-                            12.0,
-                            SOFT,
-                        )),
+                        .child(label("Optional", 12.0, 530.0, SOFT)),
                 )
                 .child(button(
                     "start-chatgpt",
@@ -2165,11 +2038,6 @@ fn dialog(s: &State, height: f32) -> El {
     }
     if s.discover {
         card = card
-            .child(paragraph(
-                "Search the starter employer boards by role and location.",
-                12.0,
-                SOFT,
-            ))
             .child(
                 row()
                     .gap(8.0)
@@ -2362,14 +2230,38 @@ fn account_dialog(s: &State) -> El {
     let mut card = modal("account-dialog", 475.0, State::close_account)
         .labelled_by("account-heading")
         .child(label("Drafting providers", 23.0, 710.0, INK).key("account-heading"))
-        .child(paragraph("Connecting is optional. Your application board and packet tools work without an account.", 13.0, SOFT))
-        .child(row().w_full().gap(6.0).flex_wrap()
-            .child(active_choice("provider-chatgpt", "ChatGPT", s.provider_tab == Provider::ChatGpt, |s| s.switch_provider(Provider::ChatGpt)).disabled(busy))
-            .child(active_choice("provider-claude", "Claude API", s.provider_tab == Provider::Claude, |s| s.switch_provider(Provider::Claude)).disabled(busy)));
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .flex_wrap()
+                .child(
+                    active_choice(
+                        "provider-chatgpt",
+                        "ChatGPT",
+                        s.provider_tab == Provider::ChatGpt,
+                        |s| s.switch_provider(Provider::ChatGpt),
+                    )
+                    .disabled(busy),
+                )
+                .child(
+                    active_choice(
+                        "provider-claude",
+                        "Claude API",
+                        s.provider_tab == Provider::Claude,
+                        |s| s.switch_provider(Provider::Claude),
+                    )
+                    .disabled(busy),
+                ),
+        );
     let mut secondary = None;
     let action = match s.provider_tab {
         Provider::ChatGpt => {
-            card = card.child(paragraph("Use an eligible ChatGPT plan to draft answers. ApplyDesk shows you the packet before you send it.", 13.0, SOFT));
+            card = card.child(paragraph(
+                "Draft with an eligible ChatGPT plan.",
+                13.0,
+                SOFT,
+            ));
             if let Some(account) = &s.account {
                 card = card.child(
                     col()
@@ -2416,7 +2308,11 @@ fn account_dialog(s: &State) -> El {
             }
         }
         Provider::Claude => {
-            card = card.child(paragraph("Use a Claude Console API key. API usage is billed separately from Claude subscriptions, and the key stays in macOS Keychain.", 13.0, SOFT));
+            card = card.child(paragraph(
+                "API billing is separate from Claude subscriptions. Your key stays in Keychain.",
+                13.0,
+                SOFT,
+            ));
             if let Some(account) = &s.claude_account {
                 card = card.child(
                     col()
@@ -2466,10 +2362,21 @@ fn account_dialog(s: &State) -> El {
                         ),
                 );
             }
-            card = card.child(row().w_full().gap(8.0).flex_wrap()
-                .child(button("claude-console", "Claude Console ↗", false, |s| s.visit(claude::CONSOLE_KEYS)))
-                .child(button("claude-browser", "Claude in browser ↗", false, |s| s.visit("https://claude.ai/"))))
-                .child(paragraph("Prefer your Claude subscription? Copy the packet and paste it in the browser yourself.", 12.0, SOFT));
+            card = card.child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .flex_wrap()
+                    .child(button("claude-console", "Claude Console ↗", false, |s| {
+                        s.visit(claude::CONSOLE_KEYS)
+                    }))
+                    .child(button(
+                        "claude-browser",
+                        "Claude in browser ↗",
+                        false,
+                        |s| s.visit("https://claude.ai/"),
+                    )),
+            );
             s.claude_account.is_none().then(|| {
                 button(
                     "claude-connect",
@@ -2524,9 +2431,18 @@ fn fit_dialog(s: &State) -> El {
         .labelled_by("fit-heading")
         .child(label("Ask about this role", 22.0, 690.0, INK).key("fit-heading"))
         .children(job.map(|job| paragraph(format!("{} at {}", job.title, job.company), 14.0, INK)))
-        .child(paragraph("Ask what to verify or how the posting compares with your search. This review excludes your résumé and private notes.", 13.0, SOFT))
-        .child(field("fit-question", "Your question", &s.fit_question,
-            "e.g. Can I work remotely from Florida?", |s| &mut s.fit_question));
+        .child(paragraph(
+            "Shares the posting and your question, not your résumé or notes.",
+            13.0,
+            SOFT,
+        ))
+        .child(field(
+            "fit-question",
+            "Your question",
+            &s.fit_question,
+            "e.g. Can I work remotely from Florida?",
+            |s| &mut s.fit_question,
+        ));
     if s.error {
         card = card.child(
             col()
@@ -2598,7 +2514,7 @@ fn draft_dialog(s: &State) -> El {
     };
     let subtitle = if drafting {
         format!(
-            "{} receives the exact text below only when you send it. ApplyDesk never submits it to an employer.",
+            "Sending shares the text below with {}. It doesn’t submit an application.",
             s.draft_provider.recipient()
         )
     } else {
@@ -2614,11 +2530,7 @@ fn draft_dialog(s: &State) -> El {
                 .gap(5.0)
                 .w_full()
                 .child(label(
-                    if drafting {
-                        "Packet preview · scroll to read all"
-                    } else {
-                        "Draft · scroll to read all"
-                    },
+                    if drafting { "Packet preview" } else { "Draft" },
                     11.0,
                     610.0,
                     SOFT,
@@ -2707,11 +2619,9 @@ fn confirm_application_dialog(s: &State) -> El {
     let card = modal("confirm-dialog", 408.0, dismiss)
         .labelled_by("confirm-heading")
         .child(label("Mark as applied?", 21.0, 700.0, INK).key("confirm-heading"))
-        .children(job.map(|job| {
-            paragraph(format!("{} at {}", job.title, job.company), 13.0, INK)
-        }))
+        .children(job.map(|job| paragraph(format!("{} at {}", job.title, job.company), 13.0, INK)))
         .child(paragraph(
-            "Only mark it applied after submitting on the employer’s site. ApplyDesk won’t send anything.",
+            "This updates your tracker. It doesn’t submit an application.",
             13.0,
             SOFT,
         ))
@@ -2761,10 +2671,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate(),
-        )
-        .children(
-            s.demo
-                .then(|| label("Fictional workspace", 11.5, 450.0, DIM)),
         );
     let main = if workspace {
         inspector(s, document_width).key("role-document")

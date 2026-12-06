@@ -8,7 +8,7 @@ On a clean workspace, with the network disconnected, choose **Open workspace** f
 
 | Step | Action | Pass condition |
 | --- | --- | --- |
-| Search first | Choose **Find my first role** in a new workspace. Enter a title and location, then save defaults. | Search opens directly with keyboard focus. After relaunch both defaults are prefilled, without a provider account or network request. |
+| Search first | Choose **Find roles** in a new workspace. Enter a title and location, then save defaults. | Search opens directly with keyboard focus. After relaunch both defaults are prefilled, without a provider account or network request. |
 | Choose tools | Skip sign-in and continue locally. | The user can add a role immediately. Optional drafting tools can be configured later from the workspace. |
 | Choose profile evidence | Use a résumé excerpt or choose a LinkedIn profile URL and type two facts. Also try **Skip for now**. | Show exactly which text will be saved. A URL records a reference. A user can paste facts without logging into LinkedIn. Pasting résumé text works without a file upload. If a file chooser is offered, cancelling it leaves the text-entry path available. |
 | Add a role | Manually add “Support engineer” at “Example Studio,” with the URL `https://example.org/jobs/42`. | One card appears in Found. If a user starts with an unsupported or closed posting, keep their input and offer manual entry. A board search with zero matches offers retry or manual entry. |

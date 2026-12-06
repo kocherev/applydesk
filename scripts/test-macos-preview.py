@@ -67,7 +67,7 @@ def check_workflow(binary, scratch):
     find_desk = scratch / "find-desk.json"
     discovery = launch("start-find", workspace=find_desk, size="740x590")
     assert "keywords" in discovery and "discovery-location" in discovery, (
-        "Find my first role must open the search inputs without a provider")
+        "Find roles must open the search inputs without a provider")
     role_input = next(node for node in json.loads(discovery)["elements"] if node.get("key") == "keywords")
     assert role_input["focused"], "First search must let users type immediately"
     assert json.loads(find_desk.read_text())["onboarded"] is True
