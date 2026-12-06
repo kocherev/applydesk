@@ -96,9 +96,9 @@ def check_workflow(binary, scratch):
 
     started = launch("start-fresh")
     assert "empty-add" in started and "empty-profile" in started
-    launch("empty-profile", ("profile-target", "Unsaved test role"),
+    launch("empty-profile", ("profile-linkedin", "https://www.linkedin.com/in/example/"),
            "copy-resume-prompt", "close-profile")
-    assert not json.loads(desk.read_text())["profile"]["target_role"], (
+    assert not json.loads(desk.read_text())["profile"]["linkedin_url"], (
         "An unsuccessful copy must not silently save a cancelled edit")
 
     reopened = launch()

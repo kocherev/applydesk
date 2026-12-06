@@ -3028,14 +3028,22 @@ mod tests {
             },
         );
         click(&mut rt, "profile");
-        paste(&mut rt, "profile-target", "Fictional Engineer");
+        paste(
+            &mut rt,
+            "profile-linkedin",
+            "https://www.linkedin.com/in/example/",
+        );
+        assert_eq!(
+            rt.state.profile_editor.as_ref().unwrap().linkedin.text,
+            "https://www.linkedin.com/in/example/"
+        );
         // Clear demo evidence so this hits the missing-evidence branch before clipboard.
         rt.state.evidence.clear();
         click(&mut rt, "copy-resume-prompt");
         assert!(rt.state.error);
-        assert!(rt.state.desk.profile.target_role.is_empty());
+        assert!(rt.state.desk.profile.linkedin_url.is_empty());
         click(&mut rt, "close-profile");
-        assert!(rt.state.desk.profile.target_role.is_empty());
+        assert!(rt.state.desk.profile.linkedin_url.is_empty());
     }
 
     #[test]
