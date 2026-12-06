@@ -127,6 +127,9 @@ struct State {
     keywords: TextEdit,
     discovery_location: TextEdit,
     discoveries: Option<DiscoveryResults>,
+    search_query: Option<(String, String)>,
+    pending_add: bool,
+    disk_dirty: bool,
     discovery_offset: usize,
     profile_editor: Option<profile_ui::Editor>,
     account_open: bool,
@@ -171,6 +174,9 @@ impl State {
             keywords: TextEdit::new(""),
             discovery_location: TextEdit::new(""),
             discoveries: None,
+            search_query: None,
+            pending_add: false,
+            disk_dirty: false,
             discovery_offset: 0,
             profile_editor: None,
             account_open: false,
@@ -261,11 +267,18 @@ impl State {
 
     fn save(&mut self, message: &str) {
         self.error = false;
-        self.notice = message.into();
-        if !self.demo {
-            if let Err(err) = self.desk.save() {
-                self.show_error(err);
+        if self.demo {
+            self.notice = "Fictional roles • changes not saved".into();
+            return;
+        }
+        self.stage_note_edits();
+        self.disk_dirty = true;
+        match self.desk.save() {
+            Ok(()) => {
+                self.disk_dirty = false;
+                self.notice = message.into();
             }
+            Err(err) => self.show_error(err),
         }
     }
 
@@ -351,7 +364,42 @@ impl State {
         }
     }
 
+    fn current_search(&self) -> (String, String) {
+        (
+            self.keywords.text.trim().to_owned(),
+            self.discovery_location.text.trim().to_owned(),
+        )
+    }
+
+    fn search_is_current(&self) -> bool {
+        self.search_query
+            .as_ref()
+            .is_some_and(|query| *query == self.current_search())
+    }
+
+    fn cancel_add(&mut self) {
+        if self.pending_add {
+            self.pending = None;
+            self.pending_add = false;
+        }
+        self.add_open = false;
+        self.error = false;
+        self.discoveries = None;
+        self.search_query = None;
+        self.discovery_offset = 0;
+        self.notice = if self.demo {
+            "Fictional roles • changes not saved"
+        } else {
+            "Lookup cancelled"
+        }
+        .into();
+    }
+
     fn begin_import(&mut self, url: String) {
+        if self.pending.is_some() {
+            return;
+        }
+        self.pending_add = true;
         self.run_in_background("Reading the employer’s public job board…", move || {
             TaskResult::Import(import_posting_url(&url))
         });
@@ -363,13 +411,14 @@ impl State {
         }
         self.error = false;
         if self.discover {
-            let role = self.keywords.text.trim().to_owned();
-            let location = self.discovery_location.text.trim().to_owned();
+            let (role, location) = self.current_search();
             if role.is_empty() || location.is_empty() {
                 self.show_error("Enter the role and location you want.");
                 return;
             }
             self.discoveries = None;
+            self.search_query = Some((role.clone(), location.clone()));
+            self.pending_add = true;
             self.discovery_offset = 0;
             self.run_in_background(
                 "Checking the starter employers’ public boards…",
@@ -508,6 +557,7 @@ impl State {
                 let index = self.desk.upsert(job);
                 self.select(index);
                 self.filter = None;
+                self.search.clear();
                 self.screen = Screen::Workspace;
                 self.tab = Tab::Overview;
                 self.add_open = false;
@@ -526,39 +576,47 @@ impl State {
         }
     }
 
-    fn persist_changed(&mut self) {
-        let mut changed = self.desk.evidence != self.evidence.text;
-        if changed {
-            self.desk.evidence.clone_from(&self.evidence.text);
-        }
+    fn notes_are_dirty(&self) -> bool {
+        self.desk.evidence != self.evidence.text
+            || self
+                .selected
+                .and_then(|i| self.desk.jobs.get(i))
+                .is_some_and(|j| {
+                    j.notes != self.notes.text
+                        || j.contacts != self.contacts.text
+                        || j.follow_up != self.follow_up.text
+                })
+    }
+
+    fn stage_note_edits(&mut self) {
+        self.desk.evidence.clone_from(&self.evidence.text);
         if let Some(j) = self.selected.and_then(|i| self.desk.jobs.get_mut(i)) {
-            if j.notes != self.notes.text
-                || j.contacts != self.contacts.text
-                || j.follow_up != self.follow_up.text
-            {
-                j.notes.clone_from(&self.notes.text);
-                j.contacts.clone_from(&self.contacts.text);
-                j.follow_up.clone_from(&self.follow_up.text);
-                changed = true;
-            }
+            j.notes.clone_from(&self.notes.text);
+            j.contacts.clone_from(&self.contacts.text);
+            j.follow_up.clone_from(&self.follow_up.text);
         }
-        if changed {
-            self.save("Changes saved");
+    }
+
+    fn persist_changed(&mut self) {
+        if self.disk_dirty || self.notes_are_dirty() {
+            if self.demo {
+                self.stage_note_edits();
+            } else {
+                self.save("Changes saved");
+            }
         }
     }
 
     fn save_evidence(&mut self) {
-        self.desk.evidence = self.evidence.text.clone();
-        if let Some(j) = self.selected.and_then(|i| self.desk.jobs.get_mut(i)) {
-            j.notes = self.notes.text.clone();
+        if self.demo {
+            self.stage_note_edits();
         }
         self.save("Evidence saved");
     }
 
     fn save_follow_up(&mut self) {
-        if let Some(j) = self.selected.and_then(|i| self.desk.jobs.get_mut(i)) {
-            j.contacts = self.contacts.text.clone();
-            j.follow_up = self.follow_up.text.clone();
+        if self.demo {
+            self.stage_note_edits();
         }
         self.save("Follow-up saved");
     }
@@ -585,6 +643,19 @@ impl State {
 }
 
 fn poll(s: &mut State, _: f64, _: &mut Tx) -> bool {
+    if s.add_open && s.discover && s.search_query.is_some() && !s.search_is_current() {
+        // Dropping the receiver abandons only the public lookup. Its late reply cannot add a role.
+        if s.pending_add {
+            s.pending = None;
+            s.pending_add = false;
+        }
+        s.discoveries = None;
+        s.search_query = None;
+        s.discovery_offset = 0;
+        s.error = false;
+        s.notice = "Search criteria changed. Run a new search.".into();
+        return true;
+    }
     let Some(rx) = &s.pending else {
         return false;
     };
@@ -594,6 +665,7 @@ fn poll(s: &mut State, _: f64, _: &mut Tx) -> bool {
         Err(TryRecvError::Disconnected) => None,
     };
     s.pending = None;
+    s.pending_add = false;
     match result {
         Some(TaskResult::Import(result)) => s.finish_import(result),
         Some(TaskResult::Discovery(Ok(jobs))) => {
@@ -1270,6 +1342,15 @@ fn followup(s: &State) -> El {
 }
 
 fn status_bar(s: &State) -> El {
+    let notice = if s.demo {
+        "Fictional roles • changes not saved"
+    } else if s.error {
+        &s.notice
+    } else if s.notes_are_dirty() || s.disk_dirty {
+        "Unsaved changes"
+    } else {
+        &s.notice
+    };
     row()
         .h(28.0)
         .w_full()
@@ -1282,7 +1363,7 @@ fn status_bar(s: &State) -> El {
                 .fill(if s.error { ERROR } else { MINT }),
         )
         .child(
-            label(&s.notice, 11.0, 440.0, if s.error { ERROR } else { DIM })
+            label(notice, 11.0, 440.0, if s.error { ERROR } else { DIM })
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate(),
@@ -1473,7 +1554,7 @@ fn board(s: &State, width: f32) -> El {
             .jobs
             .iter()
             .enumerate()
-            .filter(|(_, j)| j.stage == stage)
+            .filter(|(_, j)| j.stage == stage && matches(s, j))
         {
             count += 1;
             cards = cards.child(
@@ -1684,55 +1765,52 @@ fn modal(key: &'static str, w: f32, escape: impl Fn(&mut State) + 'static) -> El
         .shadow(12.0, 36.0, Color::BLACK.alpha(0.13))
 }
 
-fn dialog(s: &State) -> El {
-    let mut card = modal("add-dialog", 490.0, |s| {
-        if s.pending.is_none() {
-            s.add_open = false;
-        }
-    })
-    .child(label("Add a role", 23.0, 710.0, INK))
-    .child(
-        row()
-            .gap(6.0)
-            .child(active_choice(
-                "import-mode",
-                "Posting link",
-                !s.manual && !s.discover,
-                |s| {
+fn dialog(s: &State, height: f32) -> El {
+    let mut card = modal("add-dialog", 490.0, State::cancel_add)
+        .labelled_by("add-dialog-heading")
+        .child(label("Add a role", 23.0, 710.0, INK).key("add-dialog-heading"))
+        .child(
+            row()
+                .gap(6.0)
+                .child(active_choice(
+                    "import-mode",
+                    "Posting link",
+                    !s.manual && !s.discover,
+                    |s| {
+                        if s.pending.is_none() {
+                            s.manual = false;
+                            s.discover = false;
+                            s.error = false;
+                        }
+                    },
+                ))
+                .child(active_choice(
+                    "discover-mode",
+                    "Find roles",
+                    s.discover,
+                    State::open_discovery,
+                ))
+                .child(active_choice("manual-mode", "Manual", s.manual, |s| {
                     if s.pending.is_none() {
-                        s.manual = false;
+                        s.manual = true;
                         s.discover = false;
                         s.error = false;
                     }
-                },
-            ))
-            .child(active_choice(
-                "discover-mode",
-                "Find roles",
-                s.discover,
-                State::open_discovery,
-            ))
-            .child(active_choice("manual-mode", "Manual", s.manual, |s| {
-                if s.pending.is_none() {
-                    s.manual = true;
-                    s.discover = false;
-                    s.error = false;
-                }
-            })),
-    )
-    .children((!s.discover).then(|| {
-        field(
-            "role-url",
-            "Employer URL",
-            &s.url,
-            if s.manual {
-                "https://company.example/careers/role"
-            } else {
-                "Greenhouse or Ashby job URL"
-            },
-            |s| &mut s.url,
+                })),
         )
-    }));
+        .children((!s.discover).then(|| {
+            field(
+                "role-url",
+                "Employer URL",
+                &s.url,
+                if s.manual {
+                    "https://company.example/careers/role"
+                } else {
+                    "Greenhouse or Ashby job URL"
+                },
+                |s| &mut s.url,
+            )
+        }));
     if s.manual {
         card = card
             .child(field(
@@ -1771,7 +1849,11 @@ fn dialog(s: &State) -> El {
                 "e.g. San Francisco or Remote",
                 |s| &mut s.discovery_location,
             ));
-        if let Some(results) = s.discoveries.as_ref().filter(|r| r.len() > 0) {
+        if let Some(results) = s
+            .discoveries
+            .as_ref()
+            .filter(|r| s.search_is_current() && r.len() > 0)
+        {
             let page = results.page(s.discovery_offset);
             let mut list = col()
                 .gap(4.0)
@@ -1813,22 +1895,33 @@ fn dialog(s: &State) -> El {
                                     DIM,
                                 )),
                         )
-                        .child(button(
-                            format!("evidence-{i}"),
-                            "Posting ↗",
-                            false,
-                            move |s| s.visit(&url),
-                        ))
-                        .child(button(format!("discovery-{i}"), "Add", false, move |s| {
-                            let id = id.clone();
-                            s.run_in_background(
-                                "Checking this role is still listed…",
-                                move || TaskResult::Import(import_discovered(&id)),
-                            );
-                        })),
+                        .child(
+                            button(format!("evidence-{i}"), "Posting ↗", false, move |s| {
+                                s.visit(&url)
+                            })
+                            .label(format!("Open posting for {} at {}", job.title, job.company)),
+                        )
+                        .child(
+                            button(format!("discovery-{i}"), "Add", false, move |s| {
+                                if !s.search_is_current() || s.pending.is_some() {
+                                    return;
+                                }
+                                let id = id.clone();
+                                s.pending_add = true;
+                                s.run_in_background(
+                                    "Checking this role is still listed…",
+                                    move || TaskResult::Import(import_discovered(&id)),
+                                );
+                            })
+                            .label(format!("Add {} at {}", job.title, job.company))
+                            .disabled(s.pending.is_some()),
+                        ),
                 );
             }
-            card = card.child(list.scroll(ScrollSpec::default()).h(134.0));
+            card = card.child(
+                list.scroll(ScrollSpec::default())
+                    .h((height - 405.0).clamp(170.0, 420.0)),
+            );
             if results.len() > PAGE_SIZE {
                 card = card.child(
                     row()
@@ -1879,13 +1972,8 @@ fn dialog(s: &State) -> El {
         row()
             .gap(7.0)
             .child(spacer())
-            .child(button("cancel-add", "Cancel", false, |s| {
-                if s.pending.is_none() {
-                    s.add_open = false;
-                    s.error = false;
-                }
-            }))
-            .child(button("confirm-add", action, true, State::add)),
+            .child(button("cancel-add", "Cancel", false, State::cancel_add))
+            .child(button("confirm-add", action, true, State::add).disabled(s.pending.is_some())),
     );
     scrim("add-scrim", card)
 }
@@ -2141,7 +2229,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(profile);
     }
     if s.add_open {
-        root = root.child(dialog(s));
+        root = root.child(dialog(s, cx.window_size().1));
     }
     if s.account_open {
         root = root.child(account_dialog(s));
@@ -2269,6 +2357,23 @@ fn application(start: fn() -> State) -> rune::App<State> {
         transparent: true,
         ..Default::default()
     })
+    .on_close_request(|s: &mut State, _| {
+        s.persist_changed();
+        if s.disk_dirty {
+            rune::CloseResponse::Defer
+        } else {
+            rune::CloseResponse::Close
+        }
+    })
+    .on_quit_request(|s: &mut State, _| {
+        s.persist_changed();
+        if s.disk_dirty {
+            rune::QuitResponse::Defer
+        } else {
+            rune::QuitResponse::Quit
+        }
+    })
+    .on_close(|s: &mut State, _| s.persist_changed())
     .color_scheme(rune::ColorScheme::Light)
 }
 
@@ -2285,6 +2390,108 @@ mod tests {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn cancel_lookup_drops_a_late_import_and_keeps_workspace_unchanged() {
+        let mut s = State::preview();
+        s.add_open = true;
+        let before = s.desk.jobs.len();
+        let (tx, rx) = mpsc::channel();
+        s.pending = Some(rx);
+        s.pending_add = true;
+        let mut rt = Runtime::new(
+            s,
+            view,
+            SIZE,
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        click(&mut rt, "cancel-add");
+        assert!(!rt.state.add_open);
+        assert!(
+            tx.send(TaskResult::Import(Job::manual(
+                "Late role",
+                "Example",
+                "https://example.invalid/late"
+            )))
+            .is_err()
+        );
+        assert_eq!(rt.state.desk.jobs.len(), before);
+    }
+
+    #[test]
+    fn editing_search_hides_old_matches_and_discards_inflight_results() {
+        let start = || {
+            let mut s = State::preview();
+            s.open_discovery();
+            s.keywords = TextEdit::new("Engineer");
+            s.discovery_location = TextEdit::new("Remote");
+            s.search_query = Some(s.current_search());
+            s.discoveries = Some(model::discovery::fixture_results());
+            s
+        };
+        let mut rt = application(start).headless_runtime(
+            SIZE,
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        assert!(rt.find("discovery-0").is_some());
+        let (tx, rx) = mpsc::channel();
+        rt.state.pending = Some(rx);
+        rt.state.pending_add = true;
+        rt.state.keywords = TextEdit::new("Illustrator");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("discovery-0").is_none());
+        assert!(
+            tx.send(TaskResult::Discovery(Ok(
+                model::discovery::fixture_results()
+            )))
+            .is_err()
+        );
+        assert!(rt.state.pending.is_none());
+    }
+
+    #[test]
+    fn failed_resume_copy_then_cancel_does_not_save_profile() {
+        let mut rt = application(State::preview).headless_runtime(
+            SIZE,
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        click(&mut rt, "profile");
+        paste(&mut rt, "profile-target", "Fictional Engineer");
+        // Clear demo evidence so this hits the missing-evidence branch before clipboard.
+        rt.state.evidence.clear();
+        click(&mut rt, "copy-resume-prompt");
+        assert!(rt.state.error);
+        assert!(rt.state.desk.profile.target_role.is_empty());
+        click(&mut rt, "close-profile");
+        assert!(rt.state.desk.profile.target_role.is_empty());
+    }
+
+    #[test]
+    fn adding_a_role_clears_search_that_would_hide_it() {
+        let mut s = State::preview();
+        s.search = TextEdit::new("wavelength");
+        s.finish_import(Job::manual(
+            "Botanist",
+            "Example",
+            "https://example.invalid/botanist",
+        ));
+        assert!(s.search.text.is_empty());
+        assert!(
+            s.selected
+                .and_then(|i| s.desk.jobs.get(i))
+                .is_some_and(|j| j.title == "Botanist" && matches(&s, j))
+        );
     }
 
     #[test]

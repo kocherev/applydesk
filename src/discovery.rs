@@ -512,7 +512,9 @@ fn collect_results<const N: usize>(
         }
     }
     if source_errors.len() == N {
-        return Err(source_errors.join("\n"));
+        return Err(format!(
+            "Couldn’t reach any of the {N} employer boards. Retry or add a role manually."
+        ));
     }
     hits.sort_by(|a, b| {
         (a.location_match, &a.job.company, &a.job.title, &a.job.id).cmp(&(
@@ -526,6 +528,17 @@ fn collect_results<const N: usize>(
         hits,
         source_errors,
     })
+}
+
+#[cfg(test)]
+pub fn fixture_results() -> DiscoveryResults {
+    DiscoveryResults {
+        hits: vec![DiscoveryHit {
+            job: Job::manual("Engineer", "Fictional", "https://example.invalid/role").unwrap(),
+            location_match: LocationMatch::Matched,
+        }],
+        source_errors: Vec::new(),
+    }
 }
 
 #[cfg(test)]

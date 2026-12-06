@@ -86,12 +86,17 @@ impl State {
         let Some(edit) = &self.profile_editor else {
             return false;
         };
+        let prior = self.desk.profile.clone();
         if let Err(e) = self.desk.set_profile(edit.profile()) {
             self.show_error(e);
             return false;
         }
         self.save("Profile saved on this Mac");
-        !self.error
+        if self.error {
+            self.desk.profile = prior;
+            return false;
+        }
+        true
     }
 
     fn save_profile(&mut self) {
@@ -100,32 +105,47 @@ impl State {
         }
     }
 
-    fn copy_resume_prompt(&mut self, tx: &mut Tx) {
-        if !self.keep_profile() {
-            return;
+    fn unsaved_resume_prompt(&mut self) -> Option<String> {
+        if self.pending.is_some() {
+            return None;
         }
-        let Some(content) = self.desk.resume_draft_prompt() else {
-            self.show_error("Add résumé text or a few facts about your work first.");
+        let mut snapshot = self.desk.clone();
+        let editor = self.profile_editor.as_ref()?;
+        if let Err(err) = snapshot.set_profile(editor.profile()) {
+            self.show_error(err);
+            return None;
+        }
+        snapshot.evidence.clone_from(&self.evidence.text);
+        if let Some(prompt) = snapshot.resume_draft_prompt() {
+            Some(prompt)
+        } else {
+            self.show_error("Add résumé text or a few confirmed facts first.");
+            None
+        }
+    }
+
+    fn copy_resume_prompt(&mut self, tx: &mut Tx) {
+        let Some(content) = self.unsaved_resume_prompt() else {
             return;
         };
         tx.copy_then(content, |s: &mut State, outcome, _| match outcome {
             Ok(()) => {
-                s.close_profile();
-                s.notice = "Résumé prompt copied. Review any resulting draft.".into();
+                s.error = false;
+                s.notice =
+                    "Résumé prompt copied. Save separately to keep your profile edits.".into();
             }
             Err(_) => s.show_error("Could not copy the résumé prompt."),
         });
     }
 
     fn review_resume(&mut self, provider: Provider) {
-        if !self.can_draft(provider) || self.pending.is_some() || !self.keep_profile() {
+        if !self.can_draft(provider) {
             return;
         }
-        let Some(content) = self.desk.resume_draft_prompt() else {
-            self.show_error("Add résumé text or a few confirmed facts first.");
+        let Some(content) = self.unsaved_resume_prompt() else {
             return;
         };
-        self.close_profile();
+        self.error = false;
         self.draft_provider = provider;
         self.draft_intent = DraftIntent::Resume;
         self.draft_output = None;
@@ -171,13 +191,13 @@ pub(super) fn dialog(s: &State, window_height: f32) -> Option<El> {
                 .child(col().grow(1.0).min_w(0.0).child(field("profile-target", "Target role · optional", &edit.target, "e.g. Backend Engineer", |s| &mut s.profile_editor.as_mut().unwrap().target)))
                 .child(col().grow(1.0).min_w(0.0).child(field("profile-location", "Location · optional", &edit.location, "e.g. Miami or U.S. remote", |s| &mut s.profile_editor.as_mut().unwrap().location))))
             .child(modes)
-            .scroll(ScrollSpec::default()).h((window_height - 255.0).clamp(250.0, 412.0)))
+            .scroll(ScrollSpec::default()).h((window_height - 290.0).clamp(240.0, 412.0)))
         .children((s.can_draft(Provider::ChatGpt) || s.can_draft(Provider::Claude)).then(|| {
             row().gap(7.0)
                 .children(s.can_draft(Provider::ChatGpt).then(|| button("resume-chatgpt", "Review résumé for ChatGPT", false, |s| s.review_resume(Provider::ChatGpt))))
                 .children(s.can_draft(Provider::Claude).then(|| button("resume-claude", "Review résumé for Claude", false, |s| s.review_resume(Provider::Claude))))
         }))
-        .children((s.error || s.pending.is_some()).then(|| paragraph(s.notice.clone(), 12.0, if s.error { ERROR } else { SOFT })))
+        .children((s.error || s.pending.is_some() || s.notice.starts_with("Résumé prompt copied.")).then(|| paragraph(s.notice.clone(), 12.0, if s.error { ERROR } else { SOFT })))
         .child(row().gap(7.0)
             .child(button_tx("copy-resume-prompt", "Copy résumé prompt", false, State::copy_resume_prompt))
             .child(spacer())
