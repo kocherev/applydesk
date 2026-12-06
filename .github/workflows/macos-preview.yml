@@ -1,0 +1,26 @@
+name: Verify macOS preview
+"on":
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Test and build for Apple Silicon
+        run: |
+          test "$(uname -m)" = arm64
+          cargo test --release --locked --features rune/tooling
+          cargo build --release --locked --features rune/tooling
+      - name: Verify the packaged app
+        run: |
+          scripts/package-macos.sh
+          (cd dist && shasum -a 256 -c *.zip.sha256)
+          python3 scripts/test-macos-preview.py dist/*-preview.zip
