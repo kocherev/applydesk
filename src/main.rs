@@ -53,6 +53,7 @@ const PANEL: Color = rgb(0xffffff);
 const INSET: Color = rgb(0xf5f4f2);
 const HOVER: Color = rgb(0xe6e5e2);
 const STROKE: Color = rgb(0xdcdad7);
+const INPUT_STROKE: Color = rgb(0x878c88);
 const FOCUS: Color = rgb(0x303432);
 const INK: Color = rgb(0x252725);
 const SOFT: Color = rgb(0x535854);
@@ -978,7 +979,7 @@ fn field(
                 .padding(7.0)
                 .radius(8.0)
                 .fill(INSET)
-                .border(1.0, STROKE)
+                .border(1.0, INPUT_STROKE)
                 .child(input),
         )
 }
@@ -1001,7 +1002,7 @@ fn note_field(
                 .padding(8.0)
                 .radius(8.0)
                 .fill(INSET)
-                .border(1.0, STROKE)
+                .border(1.0, INPUT_STROKE)
                 .child(
                     text_input(value, TextStyle::new(13.0, 440.0).lh(21.0))
                         .key(key)
@@ -1267,7 +1268,7 @@ fn rail(s: &State, width: f32, inset: f32) -> El {
                             .label("Clear saved role search")
                             .focusable(true)
                             .hit()
-                            .size(22.0, 22.0)
+                            .size(24.0, 24.0)
                             .center()
                             .radius(5.0)
                             .hover_fill(HOVER)
@@ -2704,7 +2705,8 @@ fn confirm_application_dialog(s: &State) -> El {
     let dismiss = |s: &mut State| s.confirm_applied = false;
     let job = s.selected.and_then(|index| s.desk.jobs.get(index));
     let card = modal("confirm-dialog", 408.0, dismiss)
-        .child(label("Mark as applied?", 21.0, 700.0, INK))
+        .labelled_by("confirm-heading")
+        .child(label("Mark as applied?", 21.0, 700.0, INK).key("confirm-heading"))
         .children(job.map(|job| {
             paragraph(format!("{} at {}", job.title, job.company), 13.0, INK)
         }))
@@ -3273,6 +3275,19 @@ mod tests {
         );
         assert!(rt.state.pending.is_none());
     }
+    #[test]
+    fn board_search_matches_terms_across_fields_without_the_workspace_filter() {
+        let mut state = State::preview();
+        let job = &state.desk.jobs[0];
+        state.search = TextEdit::new(&format!("{} {}", job.title, job.company));
+        state.filter = Some(Stage::Archived);
+        assert!(!matches(&state, job));
+        state.screen = Screen::Board;
+        assert!(matches(&state, job));
+        state.search = TextEdit::new("no matching title");
+        assert!(!matches(&state, job));
+    }
+
     #[test]
     fn compact_application_confirmation_never_moves_stage_on_cancel() {
         let mut rt = application(State::preview).headless_runtime(
