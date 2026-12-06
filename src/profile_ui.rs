@@ -162,7 +162,7 @@ impl State {
     }
 }
 
-pub(super) fn dialog(s: &State, window_height: f32) -> Option<El> {
+pub(super) fn dialog(s: &State, _window_height: f32) -> Option<El> {
     let edit = s.profile_editor.as_ref()?;
     let mut modes = row().gap(4.0).flex_wrap();
     for mode in WorkMode::ALL {
@@ -177,9 +177,9 @@ pub(super) fn dialog(s: &State, window_height: f32) -> Option<El> {
             },
         ));
     }
-    let card = modal("profile-dialog", 550.0, State::close_profile)
-        .labelled_by("profile-dialog-heading")
-        .child(label("Work profile", 22.0, 680.0, INK).key("profile-dialog-heading"))
+    let content = col()
+        .w_full()
+        .gap(12.0)
         .child(
             row()
                 .w_full()
@@ -241,9 +241,7 @@ pub(super) fn dialog(s: &State, window_height: f32) -> Option<El> {
                             |s| &mut s.profile_editor.as_mut().unwrap().location,
                         ))),
                 )
-                .child(modes)
-                .scroll(ScrollSpec::default())
-                .h((window_height - 290.0).clamp(220.0, 410.0)),
+                .child(modes),
         )
         .children(
             (s.can_draft(Provider::ChatGpt) || s.can_draft(Provider::Claude)).then(|| {
@@ -265,34 +263,59 @@ pub(super) fn dialog(s: &State, window_height: f32) -> Option<El> {
         .children(
             (s.error || s.pending.is_some() || s.notice.starts_with("Résumé prompt copied."))
                 .then(|| paragraph(s.notice.clone(), 12.0, if s.error { ERROR } else { SOFT })),
-        )
-        .child(rule())
-        .child(
-            row()
-                .w_full()
-                .gap(7.0)
-                .flex_wrap()
-                .child(button_tx(
-                    "copy-resume-prompt",
-                    "Copy résumé prompt",
-                    false,
-                    State::copy_resume_prompt,
-                ))
-                .child(spacer())
-                .child(button(
-                    "close-profile",
-                    "Cancel",
-                    false,
-                    State::close_profile,
-                ))
-                .child(button(
-                    "save-profile",
-                    "Save profile",
-                    true,
-                    State::save_profile,
-                )),
         );
-    Some(scrim("profile-scrim", card))
+    let footer = row()
+        .w_full()
+        .gap(7.0)
+        .flex_wrap()
+        .child(button_tx(
+            "copy-resume-prompt",
+            "Copy résumé prompt",
+            false,
+            State::copy_resume_prompt,
+        ))
+        .child(spacer())
+        .child(button(
+            "close-profile",
+            "Cancel",
+            false,
+            State::close_profile,
+        ))
+        .child(button(
+            "save-profile",
+            "Save profile",
+            true,
+            State::save_profile,
+        ));
+    Some(
+        col()
+            .key("profile-dialog")
+            .labelled_by("profile-dialog-heading")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .padding(20.0)
+            .items_center()
+            .child(
+                col()
+                    .w_full()
+                    .max_w(610.0)
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .gap(12.0)
+                    .child(label("Work profile", 22.0, 680.0, INK).key("profile-dialog-heading"))
+                    .child(
+                        col()
+                            .w_full()
+                            .grow(1.0)
+                            .min_h(0.0)
+                            .scroll(ScrollSpec::default())
+                            .child(content),
+                    )
+                    .child(rule())
+                    .child(footer),
+            ),
+    )
 }
 
 pub(super) fn outcomes(j: &Job) -> El {

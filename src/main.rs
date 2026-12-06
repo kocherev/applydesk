@@ -2133,7 +2133,7 @@ fn modal(key: &'static str, w: f32, escape: impl Fn(&mut State) + 'static) -> El
         .shadow(12.0, 36.0, Color::BLACK.alpha(0.13))
 }
 
-fn dialog(s: &State, height: f32) -> El {
+fn dialog(s: &State, _height: f32) -> El {
     let title = if s.discover {
         "Find roles"
     } else if s.manual {
@@ -2141,57 +2141,53 @@ fn dialog(s: &State, height: f32) -> El {
     } else {
         "Import a posting"
     };
-    let mut card = modal("add-dialog", 490.0, State::cancel_add)
-        .labelled_by("add-dialog-heading")
-        .child(label(title, 22.0, 680.0, INK).key("add-dialog-heading"))
-        .child(
-            row()
-                .gap(4.0)
-                .padding(3.0)
-                .radius(8.0)
-                .fill(INSET)
-                .flex_wrap()
-                .child(active_choice(
-                    "import-mode",
-                    "Posting link",
-                    !s.manual && !s.discover,
-                    |s| {
-                        if s.pending.is_none() {
-                            s.manual = false;
-                            s.discover = false;
-                            s.error = false;
-                        }
-                    },
-                ))
-                .child(active_choice(
-                    "discover-mode",
-                    "Find roles",
-                    s.discover,
-                    State::open_discovery,
-                ))
-                .child(active_choice("manual-mode", "Manual", s.manual, |s| {
-                    if s.pending.is_none() {
-                        s.manual = true;
-                        s.discover = false;
-                        s.error = false;
-                    }
-                })),
-        )
-        .children((!s.discover).then(|| {
-            field(
-                "role-url",
-                "Employer URL",
-                &s.url,
-                if s.manual {
-                    "https://company.example/careers/role"
-                } else {
-                    "Greenhouse or Ashby job URL"
-                },
-                |s| &mut s.url,
-            )
+    let modes = row()
+        .gap(4.0)
+        .padding(3.0)
+        .radius(8.0)
+        .fill(INSET)
+        .flex_wrap()
+        .child(active_choice(
+            "import-mode",
+            "Posting link",
+            !s.manual && !s.discover,
+            |s| {
+                if s.pending.is_none() {
+                    s.manual = false;
+                    s.discover = false;
+                    s.error = false;
+                }
+            },
+        ))
+        .child(active_choice(
+            "discover-mode",
+            "Find roles",
+            s.discover,
+            State::open_discovery,
+        ))
+        .child(active_choice("manual-mode", "Manual", s.manual, |s| {
+            if s.pending.is_none() {
+                s.manual = true;
+                s.discover = false;
+                s.error = false;
+            }
         }));
+    let mut body = col().w_full().gap(12.0).children((!s.discover).then(|| {
+        field(
+            "role-url",
+            "Employer URL",
+            &s.url,
+            if s.manual {
+                "https://company.example/careers/role"
+            } else {
+                "Greenhouse or Ashby job URL"
+            },
+            |s| &mut s.url,
+        )
+    }));
+    let mut pagination = None;
     if s.manual {
-        card = card
+        body = body
             .child(field(
                 "manual-company",
                 "Company",
@@ -2208,7 +2204,7 @@ fn dialog(s: &State, height: f32) -> El {
             ));
     }
     if s.discover {
-        card = card
+        body = body
             .child(
                 row()
                     .gap(8.0)
@@ -2316,12 +2312,9 @@ fn dialog(s: &State, height: f32) -> El {
                         ),
                 );
             }
-            card = card.child(
-                list.scroll(ScrollSpec::default())
-                    .h((height - 405.0).clamp(155.0, 440.0)),
-            );
+            body = body.child(list);
             if results.len() > PAGE_SIZE {
-                card = card.child(
+                pagination = Some(
                     row()
                         .center_y()
                         .gap(8.0)
@@ -2350,18 +2343,12 @@ fn dialog(s: &State, height: f32) -> El {
             }
         }
     }
-    if s.error
+    let status = (s.error
         || s.pending.is_some()
         || (s.discover
             && s.discoveries.is_some()
-            && s.notice != "Search defaults saved on this Mac.")
-    {
-        card = card.child(paragraph(
-            s.notice.clone(),
-            12.0,
-            if s.error { ERROR } else { SOFT },
-        ));
-    }
+            && s.notice != "Search defaults saved on this Mac."))
+        .then(|| paragraph(s.notice.clone(), 12.0, if s.error { ERROR } else { SOFT }));
     let action = if s.pending.is_some() {
         "Reading…"
     } else if s.manual {
@@ -2371,14 +2358,43 @@ fn dialog(s: &State, height: f32) -> El {
     } else {
         "Import role"
     };
-    card = card.child(rule()).child(
-        row()
-            .gap(7.0)
-            .child(spacer())
-            .child(button("cancel-add", "Cancel", false, State::cancel_add))
-            .child(button("confirm-add", action, true, State::add).disabled(s.pending.is_some())),
-    );
-    scrim("add-scrim", card)
+    let footer = row()
+        .w_full()
+        .gap(7.0)
+        .flex_wrap()
+        .child(spacer())
+        .child(button("cancel-add", "Close", false, State::cancel_add))
+        .child(button("confirm-add", action, true, State::add).disabled(s.pending.is_some()));
+    col()
+        .key("add-dialog")
+        .labelled_by("add-dialog-heading")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .padding(20.0)
+        .items_center()
+        .child(
+            col()
+                .w_full()
+                .max_w(610.0)
+                .grow(1.0)
+                .min_h(0.0)
+                .gap(12.0)
+                .child(label(title, 22.0, 680.0, INK).key("add-dialog-heading"))
+                .child(modes)
+                .child(
+                    col()
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .scroll(ScrollSpec::default())
+                        .child(body),
+                )
+                .children(pagination)
+                .children(status)
+                .child(rule())
+                .child(footer),
+        )
 }
 
 fn account_dialog(s: &State) -> El {
