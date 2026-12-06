@@ -5,16 +5,33 @@ cd "$(dirname "$0")/.."
 
 fail() { echo "$*" >&2; exit 1; }
 mode=preview
-if [ "${1:-}" = --notarize ]; then
-    mode=notarized
-    shift
+check_signing() {
     case "${DEVELOPER_ID_APPLICATION:-}" in
         "Developer ID Application: "*) ;;
-        *) fail "Set DEVELOPER_ID_APPLICATION to the full Developer ID Application identity." ;;
+        *) fail "Set DEVELOPER_ID_APPLICATION to the full Developer ID Application identity; Apple Development cannot distribute this app." ;;
     esac
-    : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to an existing notarytool Keychain profile name.}"
-fi
-[ "$#" -le 1 ] || fail "Usage: $0 [--notarize] [release-binary]"
+    if ! security find-identity -v -p codesigning | awk -F '"' -v name="$DEVELOPER_ID_APPLICATION" '
+        $2 == name { found=1 } END { exit !found }
+    '; then
+        fail "The Developer ID Application identity and its private key are not available to codesign on this Mac."
+    fi
+    [ -n "${NOTARY_PROFILE:-}" ] || fail "Set NOTARY_PROFILE to a configured notarytool Keychain profile name."
+    xcrun notarytool --version >/dev/null || fail "Install Xcode command-line tools with notarytool."
+}
+case "${1:-}" in
+    --check-signing)
+        [ "$#" -eq 1 ] || fail "Usage: $0 --check-signing"
+        check_signing
+        printf '%s\n' "Developer ID identity and notarytool are available. Notary profile access will be checked at submission."
+        exit 0
+        ;;
+    --notarize)
+        shift
+        check_signing
+        mode=notarized
+        ;;
+esac
+[ "$#" -le 1 ] || fail "Usage: $0 [--notarize] [release-binary] | $0 --check-signing"
 binary=${1:-${CARGO_TARGET_DIR:-target}/release/applydesk}
 [ -x "$binary" ] || fail "Build with cargo build --release --locked --features rune/tooling first."
 [ "$(uname -m)" = arm64 ] && [ "$(lipo -archs "$binary")" = arm64 ] ||

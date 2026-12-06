@@ -23,10 +23,11 @@ Once the owner has authorized submission of this specific build to Apple, run on
 ```sh
 export DEVELOPER_ID_APPLICATION='Developer ID Application: Your Legal Name (TEAMID)'
 export NOTARY_PROFILE='ApplyDesk-Notary'
+scripts/package-macos.sh --check-signing
 scripts/package-macos.sh --notarize
 ```
 
-This signs the app with hardened runtime and a secure timestamp, submits a temporary ZIP and waits for Apple's decision. After acceptance, the script staples the ticket to the app, creates a new ZIP, extracts it, validates the staple, and runs Gatekeeper assessment. Only then does it place the final `*-notarized.zip` and checksum in `dist/`. Record Apple's submission ID and the final checksum. If the result is rejected or interrupted, look up the submission with `xcrun notarytool history --keychain-profile "$NOTARY_PROFILE"` and use `xcrun notarytool log SUBMISSION-ID --keychain-profile "$NOTARY_PROFILE"` before deciding whether to rebuild. [Apple's custom workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+The preflight checks the local signing identity and tools without uploading anything or opening Apple sign-in. It does not validate notary credentials. The second command signs the app with hardened runtime and a secure timestamp, submits a temporary ZIP and waits for Apple's decision. After acceptance, the script staples the ticket to the app, creates a new ZIP, extracts it, validates the staple, and runs Gatekeeper assessment. Only then does it place the final `*-notarized.zip` and checksum in `dist/`. Record Apple's submission ID and the final checksum. If the result is rejected or interrupted, look up the submission with `xcrun notarytool history --keychain-profile "$NOTARY_PROFILE"` and use `xcrun notarytool log SUBMISSION-ID --keychain-profile "$NOTARY_PROFILE"` before deciding whether to rebuild. [Apple's custom workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 
 ## Verify the download in Finder
 

@@ -4,7 +4,7 @@ A local macOS workbench for job applications, built in Rust with [Rune](https://
 
 A role you found, a packet that's ready, and an application you actually sent are different things. ApplyDesk keeps them separate so you can see what to do next.
 
-![ApplyDesk application queue with fictional roles](docs/images/queue.png)
+![ApplyDesk application packet with fictional evidence](docs/images/queue.png)
 
 [See the application board](docs/images/board.png) · [See first-run setup](docs/images/first-run.png).
 
