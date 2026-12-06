@@ -26,8 +26,10 @@ def check_workflow(binary, scratch):
     desk = scratch / "desk.json"
     tree = scratch / "tree.json"
     script = scratch / "events.json"
+    home = scratch / "isolated-home"
+    home.mkdir()
 
-    def launch(*steps, snap=False, close=None):
+    def launch(*steps, snap=False, close=None, workspace=None, size="1160x740"):
         events = []
         for step in steps:
             if isinstance(step, tuple):
@@ -41,16 +43,50 @@ def check_workflow(binary, scratch):
         for index, event in enumerate(events, 1):
             event["t"] = index / 5
         script.write_text(json.dumps(events))
-        args = [binary, "--script", script, "--at", str(len(events) / 5 + 0.4), "--tree", tree]
+        args = [binary, "--script", script, "--at", str(len(events) / 5 + 0.4),
+                "--tree", tree, "--size", size]
         if snap:
             args.extend(["--snap", scratch / "welcome.png"])
         subprocess.run(args, check=True, timeout=60, cwd=scratch,
-                       env={**os.environ, "APPLYDESK_DATA_PATH": str(desk)})
+                       env={**os.environ, "HOME": str(home),
+                            "APPLYDESK_DATA_PATH": str(workspace or desk)})
         return None if close else tree.read_text()
 
-    welcome = launch(snap=True)
-    assert "start-fresh" in welcome and "open-demo" in welcome, "First launch lost workspace choices"
+    welcome = launch(snap=True, size="740x590")
+    nodes = {node.get("key"): node for node in json.loads(welcome)["elements"]}
+    for key in ("start-find", "start-fresh", "open-demo", "start-chatgpt"):
+        node = nodes[key]
+        x, y, w, h = node["rect"]
+        assert node["focusable"] and w >= 24 and h >= 24, f"{key} is not a usable control"
+        assert 0 <= x and x + w <= 740 and 42 <= y and y + h <= 590, (
+            f"{key} is clipped at the minimum window size")
     assert (scratch / "welcome.png").stat().st_size > 0
+    find_desk = scratch / "find-desk.json"
+    discovery = launch("start-find", workspace=find_desk, size="740x590")
+    assert "keywords" in discovery and "discovery-location" in discovery, (
+        "Find my first role must open the search inputs without a provider")
+    role_input = next(node for node in json.loads(discovery)["elements"] if node.get("key") == "keywords")
+    assert role_input["focused"], "First search must let users type immediately"
+    assert json.loads(find_desk.read_text())["onboarded"] is True
+    saved_search = launch("empty-find", ("keywords", "Voice AI Engineer"),
+                          ("discovery-location", "Miami, FL"), "save-search-defaults",
+                          workspace=find_desk)
+    assert "Saved on this Mac" in saved_search
+    preferred = json.loads(find_desk.read_text())
+    assert (preferred["preferred_role"], preferred["preferred_location"]) == (
+        "Voice AI Engineer", "Miami, FL")
+    reopened_search = launch("empty-find", workspace=find_desk)
+    assert all(value in reopened_search for value in ("Voice AI Engineer", "Miami, FL")), (
+        "Saved preferences must prefill the next search after relaunch")
+
+    connect_desk = scratch / "connect-desk.json"
+    connect = launch("start-chatgpt", workspace=connect_desk, size="740x590")
+    assert "provider-chatgpt" in connect and "sign-in" in connect, (
+        "ChatGPT setup must open the connection choice without signing in")
+    assert not (home / "Library/Application Support/ApplyDesk/chatgpt-auth.json").exists(), (
+        "Opening optional setup must not start OAuth registration")
+    assert json.loads(connect_desk.read_text())["onboarded"] is True
+
     demo = launch("open-demo", "view-board", "board-job-0", "tab-Packet")
     assert "copy-packet" in demo and not desk.exists(), "Demo must leave the local workspace empty"
 
@@ -77,6 +113,12 @@ def check_workflow(binary, scratch):
     job, = saved["jobs"]
     assert (job["title"], job["notes"], job["stage"]) == (
         "Support engineer", "Ask about weekend coverage", "Found")
+
+    fit = launch("tab-Overview", "ask-fit",
+                 ("fit-question", "Does the posting confirm the work location?"))
+    assert "fit-connect" in fit and "fit-question" in fit and "send-draft" not in fit, (
+        "Without a provider, the role review should offer setup only, not send anything")
+    assert not (home / "Library/Application Support/ApplyDesk/chatgpt-auth.json").exists()
 
     launch("stage-Ready", "stage-Applied", "cancel-applied")
     job, = json.loads(desk.read_text())["jobs"]
