@@ -2344,133 +2344,171 @@ fn dialog(s: &State, height: f32) -> El {
 fn account_dialog(s: &State) -> El {
     if s.demo {
         let card = modal("account-dialog", 420.0, |s| s.account_open = false)
-            .child(label("Provider accounts", 22.0, 600.0, INK))
+            .labelled_by("account-heading")
+            .child(label("Drafting providers", 22.0, 700.0, INK).key("account-heading"))
             .child(paragraph(
-                "Connect a drafting account in your own workspace. You can explore the fictional roles without signing in.",
-                14.0, SOFT,
-            ));
-        let actions = row()
-            .gap(8.0)
-            .child(button("close-account", "Done", false, |s| {
-                s.account_open = false
-            }))
-            .child(button(
-                "return-to-workspace",
-                "Back to your workspace",
-                true,
-                State::start_fresh,
-            ));
-        return scrim("account-scrim", card.child(actions));
+                "This demo uses fictional roles. Switch to your workspace to connect a drafting provider.",
+                13.0, SOFT,
+            ))
+            .child(rule())
+            .child(row().w_full().gap(8.0).flex_wrap()
+                .child(spacer())
+                .child(button("close-account", "Done", false, |s| s.account_open = false))
+                .child(button("return-to-workspace", "Back to your workspace", true, State::start_fresh)));
+        return scrim("account-scrim", card);
     }
+    let busy = s.pending.is_some();
     let mut card = modal("account-dialog", 475.0, State::close_account)
-        .child(label("Drafting providers", 23.0, 710.0, INK))
-        .child(paragraph("Optional. You can search, prepare and track applications without connecting a provider.", 13.0, SOFT))
-        .child(row().gap(6.0)
-            .child(active_choice("provider-chatgpt", "ChatGPT", s.provider_tab == Provider::ChatGpt, |s| s.switch_provider(Provider::ChatGpt)))
-            .child(active_choice("provider-claude", "Claude API", s.provider_tab == Provider::Claude, |s| s.switch_provider(Provider::Claude))));
+        .labelled_by("account-heading")
+        .child(label("Drafting providers", 23.0, 710.0, INK).key("account-heading"))
+        .child(paragraph("Connecting is optional. Your application board and packet tools work without an account.", 13.0, SOFT))
+        .child(row().w_full().gap(6.0).flex_wrap()
+            .child(active_choice("provider-chatgpt", "ChatGPT", s.provider_tab == Provider::ChatGpt, |s| s.switch_provider(Provider::ChatGpt)).disabled(busy))
+            .child(active_choice("provider-claude", "Claude API", s.provider_tab == Provider::Claude, |s| s.switch_provider(Provider::Claude)).disabled(busy)));
+    let mut secondary = None;
     let action = match s.provider_tab {
         Provider::ChatGpt => {
-            card = card.child(paragraph("Sign in with ChatGPT to draft on an eligible plan. You review each packet before sending it.", 13.0, SOFT));
-            if s.pending.is_some() {
-                pill("Working…", FOCUS)
-            } else if let Some(account) = &s.account {
-                card = card
-                    .child(paragraph(account.email.clone(), 13.0, INK))
-                    .child(paragraph(
-                        if account.plan_enabled {
-                            "Plan access granted"
-                        } else {
-                            "Signed in, but plan usage was not granted."
-                        },
-                        12.0,
-                        SOFT,
-                    ));
-                card = card.child(button(
-                    "manage-usage",
-                    "Manage ChatGPT usage ↗",
-                    false,
-                    |s| s.visit(auth::USAGE_URL),
-                ));
-                if account.plan_enabled {
-                    button("sign-out", "Disconnect", false, State::disconnect)
-                } else {
-                    card = card.child(button("sign-out", "Disconnect", false, State::disconnect));
-                    button(
-                        "enable-plan-usage",
-                        "Enable plan usage",
-                        true,
-                        State::connect,
-                    )
-                }
-            } else {
-                button("sign-in", "Sign in with ChatGPT", true, State::connect)
-            }
-        }
-        Provider::Claude => {
-            card = card.child(paragraph("Claude API is billed separately from Claude subscriptions. Use a developer API key from Claude Console. The key stays in macOS Keychain.", 13.0, SOFT))
-                .child(button("claude-console", "Open Claude Console ↗", false, |s| s.visit(claude::CONSOLE_KEYS)));
-            card = card.child(paragraph("Using a Claude subscription instead? Copy your packet and paste it yourself. ApplyDesk does not receive your login.", 12.0, SOFT))
-                .child(button("claude-browser", "Open Claude in browser ↗", false, |s| s.visit("https://claude.ai/")));
-            if s.pending.is_some() {
-                pill("Working…", FOCUS)
-            } else if let Some(account) = &s.claude_account {
-                card = card.child(paragraph(
-                    format!("Connected · {}", account.model),
-                    12.0,
-                    INK,
-                ));
-                button(
-                    "claude-disconnect",
-                    "Disconnect",
-                    false,
-                    State::disconnect_claude,
-                )
-            } else {
+            card = card.child(paragraph("Use an eligible ChatGPT plan to draft answers. ApplyDesk shows you the packet before you send it.", 13.0, SOFT));
+            if let Some(account) = &s.account {
                 card = card.child(
                     col()
-                        .h(37.0)
                         .w_full()
-                        .padding(7.0)
+                        .gap(4.0)
+                        .padding(10.0)
                         .radius(8.0)
                         .fill(INSET)
                         .border(1.0, STROKE)
+                        .child(pill(
+                            if account.plan_enabled {
+                                "Plan access granted"
+                            } else {
+                                "Plan access off"
+                            },
+                            if account.plan_enabled { MINT } else { SOFT },
+                        ))
+                        .child(paragraph(account.email.clone(), 13.0, INK)),
+                );
+                secondary =
+                    Some(button("sign-out", "Disconnect", false, State::disconnect).disabled(busy));
+                if account.plan_enabled {
+                    Some(
+                        button("manage-usage", "Manage usage ↗", false, |s| {
+                            s.visit(auth::USAGE_URL)
+                        })
+                        .disabled(busy),
+                    )
+                } else {
+                    Some(
+                        button(
+                            "enable-plan-usage",
+                            "Enable plan usage",
+                            true,
+                            State::connect,
+                        )
+                        .disabled(busy),
+                    )
+                }
+            } else {
+                Some(
+                    button("sign-in", "Continue with ChatGPT", true, State::connect).disabled(busy),
+                )
+            }
+        }
+        Provider::Claude => {
+            card = card.child(paragraph("Use a Claude Console API key. API usage is billed separately from Claude subscriptions, and the key stays in macOS Keychain.", 13.0, SOFT));
+            if let Some(account) = &s.claude_account {
+                card = card.child(
+                    col()
+                        .w_full()
+                        .gap(4.0)
+                        .padding(10.0)
+                        .radius(8.0)
+                        .fill(INSET)
+                        .border(1.0, STROKE)
+                        .child(pill("Connected", MINT))
+                        .child(paragraph(account.model.clone(), 13.0, INK)),
+                );
+                secondary = Some(
+                    button(
+                        "claude-disconnect",
+                        "Disconnect",
+                        false,
+                        State::disconnect_claude,
+                    )
+                    .disabled(busy),
+                );
+            } else {
+                card = card.child(
+                    col()
+                        .gap(4.0)
+                        .w_full()
+                        .child(label("Claude Console API key", 11.0, 610.0, SOFT))
                         .child(
-                            text_input(&s.claude_key, TextStyle::new(13.0, 440.0).lh(21.0))
-                                .key("claude-api-key")
-                                .label("Claude Console API key")
+                            col()
+                                .h(36.0)
                                 .w_full()
-                                .single_line()
-                                .secure()
-                                .color(INK)
-                                .placeholder("Paste a Claude Console API key", DIM)
-                                .on_edit(|s: &mut State| &mut s.claude_key),
+                                .padding(7.0)
+                                .radius(8.0)
+                                .fill(INSET)
+                                .border(1.0, STROKE)
+                                .child(
+                                    text_input(&s.claude_key, TextStyle::new(13.0, 440.0).lh(21.0))
+                                        .key("claude-api-key")
+                                        .label("Claude Console API key")
+                                        .w_full()
+                                        .single_line()
+                                        .secure()
+                                        .color(INK)
+                                        .placeholder("Paste an API key", DIM)
+                                        .on_edit(|s: &mut State| &mut s.claude_key),
+                                ),
                         ),
                 );
+            }
+            card = card.child(row().w_full().gap(8.0).flex_wrap()
+                .child(button("claude-console", "Claude Console ↗", false, |s| s.visit(claude::CONSOLE_KEYS)))
+                .child(button("claude-browser", "Claude in browser ↗", false, |s| s.visit("https://claude.ai/"))))
+                .child(paragraph("Prefer your Claude subscription? Copy the packet and paste it in the browser yourself.", 12.0, SOFT));
+            s.claude_account.is_none().then(|| {
                 button(
                     "claude-connect",
                     "Verify and connect",
                     true,
                     State::connect_claude,
                 )
-            }
+                .disabled(busy)
+            })
         }
     };
-    if s.error || s.pending.is_some() {
-        card = card.child(paragraph(
-            s.notice.clone(),
-            12.0,
-            if s.error { ERROR } else { SOFT },
-        ));
+    if s.error || busy {
+        card = card.child(
+            col()
+                .key("provider-feedback")
+                .role("status")
+                .w_full()
+                .padding(9.0)
+                .radius(7.0)
+                .fill(INSET)
+                .border(1.0, if s.error { ERROR.alpha(0.42) } else { STROKE })
+                .child(paragraph(
+                    s.notice.clone(),
+                    12.0,
+                    if s.error { ERROR } else { SOFT },
+                )),
+        );
     }
     scrim(
         "account-scrim",
-        card.child(
+        card.child(rule()).child(
             row()
+                .w_full()
                 .gap(8.0)
                 .center_y()
-                .child(action)
+                .flex_wrap()
+                .children(secondary)
                 .child(spacer())
-                .child(button("close-account", "Done", false, State::close_account)),
+                .child(button("close-account", "Done", false, State::close_account))
+                .children(action),
         ),
     )
 }
@@ -2480,37 +2518,57 @@ fn fit_dialog(s: &State) -> El {
         s.fit_open = false;
         s.error = false;
     };
-    let mut card = modal("fit-dialog", 535.0, dismiss)
-        .child(label("Ask about this role", 22.0, 690.0, INK))
-        .child(paragraph("Ask what to verify or how the posting compares with your saved search. This review uses posting details, not your résumé or private notes.", 13.0, SOFT))
+    let job = s.selected.and_then(|i| s.desk.jobs.get(i));
+    let mut card = modal("fit-dialog", 520.0, dismiss)
+        .labelled_by("fit-heading")
+        .child(label("Ask about this role", 22.0, 690.0, INK).key("fit-heading"))
+        .children(job.map(|job| paragraph(format!("{} at {}", job.title, job.company), 14.0, INK)))
+        .child(paragraph("Ask what to verify or how the posting compares with your search. This review excludes your résumé and private notes.", 13.0, SOFT))
         .child(field("fit-question", "Your question", &s.fit_question,
-            "e.g. Does the listing support working from Miami?", |s| &mut s.fit_question));
+            "e.g. Can I work remotely from Florida?", |s| &mut s.fit_question));
     if s.error {
-        card = card.child(paragraph(&s.notice, 12.0, ERROR));
+        card = card.child(
+            col()
+                .key("fit-feedback")
+                .role("status")
+                .w_full()
+                .padding(9.0)
+                .radius(7.0)
+                .fill(INSET)
+                .border(1.0, ERROR.alpha(0.42))
+                .child(paragraph(&s.notice, 12.0, ERROR)),
+        );
     }
-    let mut actions =
-        row()
-            .w_full()
-            .gap(8.0)
-            .flex_wrap()
-            .child(button("cancel-fit", "Cancel", false, dismiss));
+    let mut actions = row()
+        .w_full()
+        .gap(8.0)
+        .flex_wrap()
+        .center_y()
+        .child(spacer())
+        .child(button("cancel-fit", "Cancel", false, dismiss));
+    let can_chatgpt = s.can_draft(Provider::ChatGpt);
+    let can_claude = s.can_draft(Provider::Claude);
+    let empty = s.fit_question.text.trim().is_empty();
     for provider in [Provider::ChatGpt, Provider::Claude] {
         if s.can_draft(provider) {
-            actions = actions.child(button(
-                format!("fit-with-{}", provider.name()),
-                format!("Review for {}", provider.name()),
-                true,
-                move |s| s.review_fit(provider),
-            ));
+            actions = actions.child(
+                button(
+                    format!("fit-with-{}", provider.name()),
+                    format!("Review for {}", provider.name()),
+                    provider == Provider::ChatGpt || !can_chatgpt,
+                    move |s| s.review_fit(provider),
+                )
+                .disabled(empty || s.pending.is_some()),
+            );
         }
     }
-    if !s.can_draft(Provider::ChatGpt) && !s.can_draft(Provider::Claude) {
+    if !can_chatgpt && !can_claude {
         actions = actions.child(button("fit-connect", "Connect a provider", true, |s| {
             s.fit_open = false;
             s.show_account();
         }));
     }
-    scrim("fit-scrim", card.child(actions))
+    scrim("fit-scrim", card.child(rule()).child(actions))
 }
 
 fn draft_dialog(s: &State) -> El {
@@ -2520,6 +2578,7 @@ fn draft_dialog(s: &State) -> El {
             s.draft_output = None;
         }
     };
+    let busy = s.pending.is_some();
     let drafting = s.draft_output.is_none();
     let content = s
         .draft_output
@@ -2527,24 +2586,76 @@ fn draft_dialog(s: &State) -> El {
         .or(s.draft_preview.as_ref())
         .cloned()
         .unwrap_or_default();
-    let mut card = modal("draft-dialog", 630.0, dismiss)
-        .child(label(if drafting { "Review what you’ll send" } else if s.draft_intent == DraftIntent::Resume { "Review your résumé draft" } else if s.draft_intent == DraftIntent::Fit { "Role review" } else { "Review your draft" }, 23.0, 710.0, INK))
-        .child(paragraph(if drafting { format!("Send this exact packet to {} only if you’re comfortable sharing it. No employer sees it, and nothing is submitted.", s.draft_provider.recipient()) }
-            else { "Check every claim. This draft hasn’t been saved or sent to any employer.".into() }, 13.0, SOFT))
-        .child(col().w_full().padding(10.0).fill(INSET).radius(8.0).border(1.0, STROKE)
-            .child(paragraph(content.clone(), 12.0, INK))
-            .scroll(ScrollSpec::default()).h(280.0));
-    if s.error || s.pending.is_some() {
-        card = card.child(paragraph(
-            s.notice.clone(),
-            12.0,
-            if s.error { ERROR } else { SOFT },
-        ));
+    let title = if drafting {
+        "Review what you’ll send"
+    } else if s.draft_intent == DraftIntent::Resume {
+        "Review your résumé draft"
+    } else if s.draft_intent == DraftIntent::Fit {
+        "Role review"
+    } else {
+        "Review your draft"
+    };
+    let subtitle = if drafting {
+        format!(
+            "{} receives the exact text below only when you send it. ApplyDesk never submits it to an employer.",
+            s.draft_provider.recipient()
+        )
+    } else {
+        "Check the details before using this draft. It hasn’t been saved or sent to an employer."
+            .into()
+    };
+    let mut card = modal("draft-dialog", 610.0, dismiss)
+        .labelled_by("draft-heading")
+        .child(label(title, 23.0, 710.0, INK).key("draft-heading"))
+        .child(paragraph(subtitle, 13.0, SOFT))
+        .child(
+            col()
+                .gap(5.0)
+                .w_full()
+                .child(label(
+                    if drafting {
+                        "Packet preview · scroll to read all"
+                    } else {
+                        "Draft · scroll to read all"
+                    },
+                    11.0,
+                    610.0,
+                    SOFT,
+                ))
+                .child(
+                    col()
+                        .key("draft-text-scroll")
+                        .w_full()
+                        .padding(11.0)
+                        .fill(INSET)
+                        .radius(8.0)
+                        .border(1.0, STROKE)
+                        .child(paragraph(content.clone(), 12.0, INK))
+                        .scroll(ScrollSpec::default())
+                        .h(253.0),
+                ),
+        );
+    if s.error || busy {
+        card = card.child(
+            col()
+                .key("draft-feedback")
+                .role("status")
+                .w_full()
+                .padding(9.0)
+                .radius(7.0)
+                .fill(INSET)
+                .border(1.0, if s.error { ERROR.alpha(0.42) } else { STROKE })
+                .child(paragraph(
+                    s.notice.clone(),
+                    12.0,
+                    if s.error { ERROR } else { SOFT },
+                )),
+        );
     }
     let action = if drafting {
         button(
             "send-draft",
-            if s.pending.is_some() {
+            if busy {
                 "Drafting…".into()
             } else {
                 format!("Send packet to {}", s.draft_provider.name())
@@ -2552,6 +2663,7 @@ fn draft_dialog(s: &State) -> El {
             true,
             State::send_draft,
         )
+        .disabled(busy || !s.can_draft(s.draft_provider))
     } else {
         button_tx("copy-ai-draft", "Copy draft", true, move |s, tx| {
             tx.copy_then(content.clone(), |s: &mut State, result, _| match result {
@@ -2563,19 +2675,26 @@ fn draft_dialog(s: &State) -> El {
             });
             s.error = false;
         })
+        .disabled(busy)
     };
     scrim(
         "draft-scrim",
-        card.child(
+        card.child(rule()).child(
             row()
+                .w_full()
                 .gap(8.0)
+                .flex_wrap()
+                .center_y()
                 .child(spacer())
-                .child(button(
-                    "cancel-draft",
-                    if drafting { "Cancel" } else { "Close" },
-                    false,
-                    dismiss,
-                ))
+                .child(
+                    button(
+                        "cancel-draft",
+                        if drafting { "Cancel" } else { "Close" },
+                        false,
+                        dismiss,
+                    )
+                    .disabled(busy),
+                )
                 .child(action),
         ),
     )
