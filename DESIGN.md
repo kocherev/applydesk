@@ -22,15 +22,19 @@ The role list and stage filters share one sidebar. Selecting a role opens its do
 
 The 42-point title band reserves the system-reported inset for the native traffic lights and supports window dragging. The sidebar uses Rune’s system sidebar material, and the first-run window uses its Glass material over a transparent window. On macOS 26 and later, Glass uses AppKit’s glass view; earlier versions use Rune’s AppKit visual-effect fallback. The renderer uses a warm neutral fallback in a headless render. Role text sits on an opaque warm neutral; the welcome text sits on a nearly opaque card to keep the text steady against variable backdrops. A single hairline separates the sidebar and another separates the document toolbar. Selection uses a quiet neutral fill. Stage color appears in small marks and their labels.
 
+## Copy
+
+Keep only what helps someone act, understand a state, or give informed consent. Omit repeated headings, generic instructions, and rows with no data. Keep the actual source, actionable errors, and the exact sharing and submission boundaries.
+
 ## First run
 
-“Find my first role” opens the role-and-location search directly. “Open workspace” keeps the board empty, and “Try demo” uses fictional applications without writing workspace data. ChatGPT setup is visible but optional. Opening setup only presents the consent and connection choices; it does not authorize the account or transmit a résumé. No motion is required to read or act on the welcome screen. The native backdrop still needs a visual check against two materially different windows; a headless screenshot shows layout and fallback only.
+The welcome window shows a read-only sample board alongside one primary action. “Find roles” opens the role-and-location search directly. “Open workspace” keeps the board empty, and “Try demo” uses fictional applications without writing workspace data. ChatGPT setup is visible but optional. Opening setup only presents the consent and connection choices; it does not authorize the account or transmit a résumé. No motion is required to read or act on the welcome screen. The native backdrop still needs a visual check against two materially different windows; a headless screenshot shows layout and fallback only.
 
 ## Reference
 
 The reference is the light Agents Window in Cursor’s April 2026 launch footage. In the 1-second sidebar frame, scaled to 1,400 pixels wide, the window spans approximately x=26–1374, its sidebar ends at x=242, and its central text and bottom input occupy roughly x=495–1123. The side navigation is dense, the reading column stays narrow when the window grows, and account access sits at the bottom. These are measurements of compressed footage. The second launch clip shows a wider working pane beside an inspection pane and a narrow toolbar across each. [Launch announcement](https://cursor.com/blog/cursor-3) · [Sidebar footage](https://ptht05hbb1ssoooe.public.blob.vercel-storage.com/assets/blog/final-demo-agents-sidebar.mp4) · [Inspection frame](https://image.mux.com/MbzkSlxi00401DojnK02hRv5KvvG02gefbAVqlyXPrq02dUY/thumbnail.jpg?time=1&width=1400) · [Tiled layout release](https://cursor.com/changelog/3-1)
 
-ApplyDesk uses a slightly wider sidebar for the employer below each title. A stage selector occupies the position of the reference’s bottom composer. The sidebar has 31-point navigation controls, 26-point stage headers and 42-point two-line role rows. The reading pane keeps posting dates inline and separates employer requirements with fine rules. The board uses flatter lanes and white role cards. All glyphs in the window are original outline paths drawn on a 20-point grid.
+ApplyDesk uses a slightly wider sidebar for the employer below each title. Stage and outcome are compact controls below the role heading; choices expand inline only while editing. Application status and outcome are separate: the stage describes where you are in the process, and the outcome records what happened. The sidebar has 31-point navigation controls, 28-point stage headers and 38-point two-line role rows. The reading pane keeps posting dates inline and separates employer requirements with fine rules. The board uses flatter lanes and white role cards. All glyphs in the window are original outline paths drawn on a 20-point grid.
 
 ## Type and interaction
 
@@ -42,7 +46,7 @@ The font is Josh Puckett’s Allo from release v1.2.3. ApplyDesk embeds the upri
 | Official Friendly WOFF2 | `0ca6900e9b4458f89c01a9be02010ca8f5c621b886c3b3a565414c39a95cc5da` |
 | Bundled Friendly TTF | `85a9eb81139d8ce9aa2c4b6fdc2391605e4801bbe74fdb63383ad35e946cf874` |
 
-Repeated navigation changes the pane immediately. Tab reaches controls, Escape dismisses dialogs, ⌘F focuses role search and ⌘N opens Add role. The packet review sheet shows the text that would be sent to the provider. The separate send action requires an explicit press. The role stage and its submission confirmation remain separate actions.
+Repeated navigation changes the pane immediately. Tab reaches controls, Escape closes the active tool pane or dialog, ⌘F focuses role search and ⌘N opens Add role. Search, link import, work profile, provider setup, and role questions live in the workspace without dimming or blocking the sidebar. Only a consequential confirmation or the exact send review opens a sheet. The packet review sheet shows the text that would be sent to the provider. The separate send action requires an explicit press. The role stage and its submission confirmation remain separate actions.
 
 ## Visual and performance checks
 

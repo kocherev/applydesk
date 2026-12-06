@@ -52,19 +52,22 @@ def check_workflow(binary, scratch):
                             "APPLYDESK_DATA_PATH": str(workspace or desk)})
         return None if close else tree.read_text()
 
+    def compact_controls(tree_text, *keys):
+        nodes = {node.get("key"): node for node in json.loads(tree_text)["elements"]}
+        for key in keys:
+            node = nodes[key]
+            x, y, w, h = node["rect"]
+            assert node["focusable"] and min(w, h) >= 24, f"{key} is not a usable control"
+            assert 0 <= x and x + w <= 741 and 42 <= y and y + h <= 591, (
+                f"{key} is clipped at the minimum window size")
+
     welcome = launch(snap=True, size="740x590")
-    nodes = {node.get("key"): node for node in json.loads(welcome)["elements"]}
-    for key in ("start-find", "start-fresh", "open-demo", "start-chatgpt"):
-        node = nodes[key]
-        x, y, w, h = node["rect"]
-        assert node["focusable"] and w >= 24 and h >= 24, f"{key} is not a usable control"
-        assert 0 <= x and x + w <= 740 and 42 <= y and y + h <= 590, (
-            f"{key} is clipped at the minimum window size")
+    compact_controls(welcome, "start-find", "start-fresh", "open-demo", "start-chatgpt")
     assert (scratch / "welcome.png").stat().st_size > 0
     find_desk = scratch / "find-desk.json"
     discovery = launch("start-find", workspace=find_desk, size="740x590")
     assert "keywords" in discovery and "discovery-location" in discovery, (
-        "Find my first role must open the search inputs without a provider")
+        "Find roles must open the search inputs without a provider")
     role_input = next(node for node in json.loads(discovery)["elements"] if node.get("key") == "keywords")
     assert role_input["focused"], "First search must let users type immediately"
     assert json.loads(find_desk.read_text())["onboarded"] is True
@@ -83,18 +86,24 @@ def check_workflow(binary, scratch):
     connect = launch("start-chatgpt", workspace=connect_desk, size="740x590")
     assert "provider-chatgpt" in connect and "sign-in" in connect, (
         "ChatGPT setup must open the connection choice without signing in")
+    compact_controls(connect, "sign-in", "close-account")
     assert not (home / "Library/Application Support/ApplyDesk/chatgpt-auth.json").exists(), (
         "Opening optional setup must not start OAuth registration")
     assert json.loads(connect_desk.read_text())["onboarded"] is True
 
     demo = launch("open-demo", "view-board", "board-job-0", "tab-Packet")
     assert "copy-packet" in demo and not desk.exists(), "Demo must leave the local workspace empty"
+    compact_packet = launch("open-demo", "tab-Packet", size="740x590")
+    compact_controls(compact_packet, "copy-packet", "save-evidence")
+    copy_row = next(node["rect"] for node in json.loads(compact_packet)["elements"]
+                    if node.get("key") == "copy-packet")
+    assert copy_row[1] + copy_row[3] <= 562, "Packet actions must clear the status footer"
 
     started = launch("start-fresh")
     assert "empty-add" in started and "empty-profile" in started
-    launch("empty-profile", ("profile-target", "Unsaved test role"),
+    launch("empty-profile", ("profile-linkedin", "https://www.linkedin.com/in/example/"),
            "copy-resume-prompt", "close-profile")
-    assert not json.loads(desk.read_text())["profile"]["target_role"], (
+    assert not json.loads(desk.read_text())["profile"]["linkedin_url"], (
         "An unsuccessful copy must not silently save a cancelled edit")
 
     reopened = launch()
@@ -120,19 +129,21 @@ def check_workflow(binary, scratch):
         "Without a provider, the role review should offer setup only, not send anything")
     assert not (home / "Library/Application Support/ApplyDesk/chatgpt-auth.json").exists()
 
-    launch("stage-Ready", "stage-Applied", "cancel-applied")
+    confirm = launch("edit-stage", "stage-Ready", "edit-stage", "stage-Applied", size="740x590")
+    compact_controls(confirm, "cancel-applied", "confirm-applied")
+    launch("edit-stage", "stage-Applied", "cancel-applied")
     job, = json.loads(desk.read_text())["jobs"]
     assert job["stage"] == "Ready" and not job["submitted_on"]
 
-    launch("stage-Applied", "confirm-applied", "tab-Follow-up",
+    launch("edit-stage", "stage-Applied", "confirm-applied", "tab-Follow-up",
            ("contacts", "Sam (fictional)"), ("follow-up", "Thursday - send work sample"),
            "save-followup")
     job, = json.loads(desk.read_text())["jobs"]
     assert job["stage"] == "Applied" and job["submitted_on"]
-    launch("outcome-Offer", "outcome-Accepted offer")
+    launch("edit-outcome", "outcome-Offer", "edit-outcome", "outcome-Accepted offer")
     job, = json.loads(desk.read_text())["jobs"]
     assert job["stage"] == "Applied" and job["outcome"] == "Accepted"
-    launch("outcome-Open")
+    launch("edit-outcome", "outcome-Open")
     follow_up = launch("tab-Follow-up", "copy-follow-up")
     for value in ["Sam (fictional)", "Thursday - send work sample", "copy-follow-up"]:
         assert value in follow_up, f"Follow-up after relaunch is missing {value!r}"
