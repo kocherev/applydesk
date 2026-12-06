@@ -941,7 +941,8 @@ fn button_tx(
         .radius(8.0)
         .fill(if strong { FOCUS } else { PANEL })
         .border(1.0, if strong { FOCUS } else { STROKE })
-        .hover_fill(if strong { rgb(0x474b48) } else { HOVER })
+        .hover_fill(if strong { rgb(0x474b48) } else { INSET })
+        .press_fill(if strong { rgb(0x1f2420) } else { HOVER })
         .on_press_tx(action)
         .child(label(
             title,
@@ -2424,6 +2425,33 @@ fn draft_dialog(s: &State) -> El {
     )
 }
 
+fn confirm_application_dialog(s: &State) -> El {
+    let dismiss = |s: &mut State| s.confirm_applied = false;
+    let job = s.selected.and_then(|index| s.desk.jobs.get(index));
+    let card = modal("confirm-dialog", 408.0, dismiss)
+        .child(label("Mark as applied?", 21.0, 700.0, INK))
+        .children(job.map(|job| {
+            paragraph(format!("{} at {}", job.title, job.company), 13.0, INK)
+        }))
+        .child(paragraph(
+            "Only mark it applied after submitting on the employer’s site. ApplyDesk won’t send anything.",
+            13.0,
+            SOFT,
+        ))
+        .child(rule())
+        .child(
+            row()
+                .gap(8.0)
+                .child(spacer())
+                .child(button("cancel-applied", "Not yet", false, dismiss))
+                .child(button("confirm-applied", "Mark applied", true, |s| {
+                    s.confirm_applied = false;
+                    s.set_stage(Stage::Applied);
+                })),
+        );
+    scrim("confirm-scrim", card)
+}
+
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let window = cx.window_size().0;
     let inset = cx.chrome_insets().leading;
@@ -2501,15 +2529,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(draft_dialog(s));
     }
     if s.confirm_applied {
-        root = root.child(el().key("confirm-scrim").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.20)).center()
-            .child(col().key("confirm-dialog").modal(true, |s: &mut State| s.confirm_applied = false)
-                .w(390.0).padding(20.0).gap(11.0).radius(13.0).fill(PANEL).border(1.0, STROKE)
-                .child(label("Did you submit it?", 20.0, 700.0, INK))
-                .child(paragraph("ApplyDesk does not send applications. Confirm only once the employer’s form shows your submission went through.", 13.0, SOFT))
-                .child(row().gap(8.0).child(spacer())
-                    .child(button("cancel-applied", "Not yet", false, |s| s.confirm_applied = false))
-                    .child(button("confirm-applied", "Yes, I submitted", true, |s| { s.confirm_applied = false; s.set_stage(Stage::Applied); })))));
+        root = root.child(confirm_application_dialog(s));
     }
     root
 }
@@ -2978,6 +2998,28 @@ mod tests {
         );
         assert!(rt.state.pending.is_none());
     }
+    #[test]
+    fn compact_application_confirmation_never_moves_stage_on_cancel() {
+        let mut rt = application(State::preview).headless_runtime(
+            (740.0, 590.0),
+            Env { system_dark: false, scale: 1.0 },
+        );
+        let index = rt.state.selected.unwrap();
+        let original_stage = rt.state.desk.jobs[index].stage;
+        assert_ne!(original_stage, Stage::Applied);
+        click(&mut rt, "stage-Applied");
+        assert!(rt.state.confirm_applied);
+        assert_eq!(rt.state.desk.jobs[index].stage, original_stage);
+        click(&mut rt, "cancel-applied");
+        assert!(!rt.state.confirm_applied);
+        assert_eq!(rt.state.desk.jobs[index].stage, original_stage);
+        assert!(rt.state.desk.jobs[index].submitted_on.is_empty());
+        click(&mut rt, "stage-Applied");
+        click(&mut rt, "confirm-applied");
+        assert_eq!(rt.state.desk.jobs[index].stage, Stage::Applied);
+        assert!(rt.state.pending.is_none());
+    }
+
     #[test]
     fn demo_onboarding_board_and_manual_stage_move() {
         let mut s = State::from_desk(Desk::default());
