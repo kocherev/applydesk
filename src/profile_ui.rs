@@ -163,7 +163,7 @@ impl State {
 
 pub(super) fn dialog(s: &State, window_height: f32) -> Option<El> {
     let edit = s.profile_editor.as_ref()?;
-    let mut modes = row().gap(4.0);
+    let mut modes = row().gap(4.0).flex_wrap();
     for mode in WorkMode::ALL {
         modes = modes.child(active_choice(
             format!("profile-mode-{}", mode.label()),
@@ -176,33 +176,136 @@ pub(super) fn dialog(s: &State, window_height: f32) -> Option<El> {
             },
         ));
     }
-    let card=modal("profile-dialog", 550.0, State::close_profile)
-        .child(label("Your background", 22.0, 700.0, INK))
-        .child(paragraph("Import a résumé or LinkedIn PDF, paste text, or write a few facts.", 13.0, SOFT))
-        .child(row().gap(8.0).center_y()
-            .child(button_tx("import-resume", "Import PDF", false, State::import_resume))
-            .child(label("Read on this Mac only", 11.0, 540.0, DIM)))
-        .child(col().gap(7.0).w_full()
-            .child(note_field("profile-resume", "Résumé text · optional", &edit.resume, "Paste plain text from your current résumé", |s| &mut s.profile_editor.as_mut().unwrap().resume))
-            .child(note_field("profile-facts", "Work facts · optional", &edit.facts, "What you did, where you did it, and one result", |s| &mut s.profile_editor.as_mut().unwrap().facts))
-            .child(field("profile-linkedin", "LinkedIn reference · optional", &edit.linkedin, "https://www.linkedin.com/in/your-name/", |s| &mut s.profile_editor.as_mut().unwrap().linkedin))
-            .child(paragraph("Saved as a reference. ApplyDesk doesn’t read the profile or send the link to a drafting provider.", 11.0, DIM))
-            .child(row().gap(6.0)
-                .child(col().grow(1.0).min_w(0.0).child(field("profile-target", "Target role · optional", &edit.target, "e.g. Backend Engineer", |s| &mut s.profile_editor.as_mut().unwrap().target)))
-                .child(col().grow(1.0).min_w(0.0).child(field("profile-location", "Location · optional", &edit.location, "e.g. Miami or U.S. remote", |s| &mut s.profile_editor.as_mut().unwrap().location))))
-            .child(modes)
-            .scroll(ScrollSpec::default()).h((window_height - 290.0).clamp(240.0, 412.0)))
-        .children((s.can_draft(Provider::ChatGpt) || s.can_draft(Provider::Claude)).then(|| {
-            row().gap(7.0)
-                .children(s.can_draft(Provider::ChatGpt).then(|| button("resume-chatgpt", "Review résumé for ChatGPT", false, |s| s.review_resume(Provider::ChatGpt))))
-                .children(s.can_draft(Provider::Claude).then(|| button("resume-claude", "Review résumé for Claude", false, |s| s.review_resume(Provider::Claude))))
-        }))
-        .children((s.error || s.pending.is_some() || s.notice.starts_with("Résumé prompt copied.")).then(|| paragraph(s.notice.clone(), 12.0, if s.error { ERROR } else { SOFT })))
-        .child(row().gap(7.0)
-            .child(button_tx("copy-resume-prompt", "Copy résumé prompt", false, State::copy_resume_prompt))
-            .child(spacer())
-            .child(button("close-profile", "Cancel", false, State::close_profile))
-            .child(button("save-profile", "Save", true, State::save_profile)));
+    let card = modal("profile-dialog", 550.0, State::close_profile)
+        .labelled_by("profile-dialog-heading")
+        .child(label("Your background", 22.0, 680.0, INK).key("profile-dialog-heading"))
+        .child(paragraph(
+            "Add a résumé or a few work facts for tailored drafts. Everything here is optional.",
+            13.0,
+            SOFT,
+        ))
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .flex_wrap()
+                .child(button_tx(
+                    "import-resume",
+                    "Import PDF",
+                    false,
+                    State::import_resume,
+                ))
+                .child(label(
+                    "Résumé or LinkedIn PDF · read on this Mac",
+                    11.0,
+                    520.0,
+                    SOFT,
+                )),
+        )
+        .child(
+            col()
+                .gap(9.0)
+                .w_full()
+                .pr(6.0)
+                .child(note_field(
+                    "profile-resume",
+                    "Résumé text",
+                    &edit.resume,
+                    "Paste plain text from your current résumé",
+                    |s| &mut s.profile_editor.as_mut().unwrap().resume,
+                ))
+                .child(note_field(
+                    "profile-facts",
+                    "Work facts",
+                    &edit.facts,
+                    "What you did, where you did it, and one result",
+                    |s| &mut s.profile_editor.as_mut().unwrap().facts,
+                ))
+                .child(field(
+                    "profile-linkedin",
+                    "LinkedIn reference",
+                    &edit.linkedin,
+                    "https://www.linkedin.com/in/your-name/",
+                    |s| &mut s.profile_editor.as_mut().unwrap().linkedin,
+                ))
+                .child(paragraph(
+                    "Reference only. ApplyDesk doesn’t open or share this link.",
+                    11.0,
+                    DIM,
+                ))
+                .child(rule())
+                .child(label("Search preferences", 12.0, 630.0, INK))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(col().grow(1.0).min_w(0.0).child(field(
+                            "profile-target",
+                            "Target role",
+                            &edit.target,
+                            "e.g. Backend Engineer",
+                            |s| &mut s.profile_editor.as_mut().unwrap().target,
+                        )))
+                        .child(col().grow(1.0).min_w(0.0).child(field(
+                            "profile-location",
+                            "Location",
+                            &edit.location,
+                            "e.g. Miami or U.S. remote",
+                            |s| &mut s.profile_editor.as_mut().unwrap().location,
+                        ))),
+                )
+                .child(modes)
+                .scroll(ScrollSpec::default())
+                .h((window_height - 290.0).clamp(220.0, 410.0)),
+        )
+        .children(
+            (s.can_draft(Provider::ChatGpt) || s.can_draft(Provider::Claude)).then(|| {
+                row()
+                    .gap(7.0)
+                    .flex_wrap()
+                    .children(s.can_draft(Provider::ChatGpt).then(|| {
+                        button("resume-chatgpt", "Review for ChatGPT", false, |s| {
+                            s.review_resume(Provider::ChatGpt)
+                        })
+                    }))
+                    .children(s.can_draft(Provider::Claude).then(|| {
+                        button("resume-claude", "Review for Claude", false, |s| {
+                            s.review_resume(Provider::Claude)
+                        })
+                    }))
+            }),
+        )
+        .children(
+            (s.error || s.pending.is_some() || s.notice.starts_with("Résumé prompt copied."))
+                .then(|| paragraph(s.notice.clone(), 12.0, if s.error { ERROR } else { SOFT })),
+        )
+        .child(rule())
+        .child(
+            row()
+                .w_full()
+                .gap(7.0)
+                .flex_wrap()
+                .child(button_tx(
+                    "copy-resume-prompt",
+                    "Copy résumé prompt",
+                    false,
+                    State::copy_resume_prompt,
+                ))
+                .child(spacer())
+                .child(button(
+                    "close-profile",
+                    "Cancel",
+                    false,
+                    State::close_profile,
+                ))
+                .child(button(
+                    "save-profile",
+                    "Save profile",
+                    true,
+                    State::save_profile,
+                )),
+        );
     Some(scrim("profile-scrim", card))
 }
 

@@ -1803,7 +1803,7 @@ fn onboarding(width: f32, inset: f32) -> El {
         col()
             .grow(1.0)
             .min_w(0.0)
-            .gap(5.0)
+            .gap(6.0)
             .child(
                 row()
                     .gap(6.0)
@@ -1814,14 +1814,14 @@ fn onboarding(width: f32, inset: f32) -> El {
             .child(paragraph(description, 13.0, SOFT))
     };
     let page = col()
-        .w((width - 56.0).min(560.0))
-        .padding(30.0)
-        .gap(18.0)
-        .radius(24.0)
+        .w((width - 56.0).min(530.0))
+        .padding(28.0)
+        .gap(16.0)
+        .radius(20.0)
         .continuous_corners()
         .fill(BG.alpha(0.94))
         .border(1.0, Color::WHITE.alpha(0.85))
-        .shadow(7.0, 22.0, Color::BLACK.alpha(0.12))
+        .shadow(10.0, 30.0, Color::BLACK.alpha(0.10))
         .child(
             row()
                 .size(38.0, 38.0)
@@ -1836,29 +1836,32 @@ fn onboarding(width: f32, inset: f32) -> El {
             col()
                 .w_full()
                 .gap(6.0)
-                .child(label("Your job search, in one place.", 29.0, 610.0, INK))
+                .child(
+                    label("Your job search, in one place.", 29.0, 640.0, INK)
+                        .w_full()
+                        .wrap(),
+                )
                 .child(paragraph(
-                    "Find a role, prepare your application, and keep track of what happens next.",
+                    "Find roles, tailor your application, and track what happens after you apply.",
                     15.0,
                     SOFT,
                 )),
         )
-        .child(rule())
         .child(
             row()
                 .w_full()
-                .gap(16.0)
+                .gap(12.0)
+                .px(12.0)
+                .py(10.0)
+                .radius(10.0)
+                .fill(INSET.alpha(0.68))
                 .child(step(
                     &FOLDER,
                     "Find",
-                    "Search employer boards or save a posting.",
+                    "Search employer boards or add a link.",
                 ))
-                .child(step(&FILE, "Prepare", "Match your experience to the role."))
-                .child(step(
-                    &BOARD,
-                    "Track",
-                    "Apply yourself, then log replies and follow-ups.",
-                )),
+                .child(step(&FILE, "Prepare", "Tailor your résumé and answers."))
+                .child(step(&BOARD, "Track", "Log replies and plan follow-ups.")),
         )
         .child(
             row()
@@ -1875,13 +1878,14 @@ fn onboarding(width: f32, inset: f32) -> El {
                         }
                     },
                 ))
+                .child(button("open-demo", "Try demo", false, State::start_demo))
+                .child(spacer())
                 .child(button(
                     "start-fresh",
                     "Open workspace",
                     false,
                     State::start_fresh,
-                ))
-                .child(button("open-demo", "Try demo", false, State::start_demo)),
+                )),
         )
         .child(rule())
         .child(
@@ -1896,14 +1900,14 @@ fn onboarding(width: f32, inset: f32) -> El {
                         .gap(2.0)
                         .child(label("No account required", 13.0, 580.0, INK))
                         .child(paragraph(
-                            "Optional: use ChatGPT to draft your packet.",
+                            "Connect ChatGPT if you want help drafting. You review what gets sent.",
                             12.0,
                             SOFT,
                         )),
                 )
                 .child(button(
                     "start-chatgpt",
-                    "Set up ChatGPT",
+                    "Connect ChatGPT",
                     false,
                     State::start_with_chatgpt,
                 )),
@@ -1949,12 +1953,23 @@ fn modal(key: &'static str, w: f32, escape: impl Fn(&mut State) + 'static) -> El
 }
 
 fn dialog(s: &State, height: f32) -> El {
+    let title = if s.discover {
+        "Find roles"
+    } else if s.manual {
+        "Add a role manually"
+    } else {
+        "Import a posting"
+    };
     let mut card = modal("add-dialog", 490.0, State::cancel_add)
         .labelled_by("add-dialog-heading")
-        .child(label("Add a role", 23.0, 710.0, INK).key("add-dialog-heading"))
+        .child(label(title, 22.0, 680.0, INK).key("add-dialog-heading"))
         .child(
             row()
-                .gap(6.0)
+                .gap(4.0)
+                .padding(3.0)
+                .radius(8.0)
+                .fill(INSET)
+                .flex_wrap()
                 .child(active_choice(
                     "import-mode",
                     "Posting link",
@@ -2014,24 +2029,29 @@ fn dialog(s: &State, height: f32) -> El {
     if s.discover {
         card = card
             .child(paragraph(
-                "Search the starter employer boards. Role and location are filtered on this Mac.",
+                "Search the starter employer boards by role and location.",
                 12.0,
                 SOFT,
             ))
-            .child(field(
-                "keywords",
-                "Role",
-                &s.keywords,
-                "e.g. Product Designer",
-                |s| &mut s.keywords,
-            ))
-            .child(field(
-                "discovery-location",
-                "Location",
-                &s.discovery_location,
-                "e.g. San Francisco or Remote",
-                |s| &mut s.discovery_location,
-            ))
+            .child(
+                row()
+                    .gap(8.0)
+                    .w_full()
+                    .child(col().grow(1.0).min_w(0.0).child(field(
+                        "keywords",
+                        "Role",
+                        &s.keywords,
+                        "e.g. Product Designer",
+                        |s| &mut s.keywords,
+                    )))
+                    .child(col().grow(1.0).min_w(0.0).child(field(
+                        "discovery-location",
+                        "Location",
+                        &s.discovery_location,
+                        "e.g. New York or Remote",
+                        |s| &mut s.discovery_location,
+                    ))),
+            )
             .children((!s.demo).then(|| {
                 row()
                     .gap(8.0)
@@ -2040,7 +2060,7 @@ fn dialog(s: &State, height: f32) -> El {
                     .child(
                         button(
                             "save-search-defaults",
-                            "Save as my default search",
+                            "Save search defaults",
                             false,
                             State::save_search_defaults,
                         )
@@ -2122,7 +2142,7 @@ fn dialog(s: &State, height: f32) -> El {
             }
             card = card.child(
                 list.scroll(ScrollSpec::default())
-                    .h((height - 405.0).clamp(170.0, 420.0)),
+                    .h((height - 405.0).clamp(155.0, 440.0)),
             );
             if results.len() > PAGE_SIZE {
                 card = card.child(
@@ -2175,7 +2195,7 @@ fn dialog(s: &State, height: f32) -> El {
     } else {
         "Import role"
     };
-    card = card.child(
+    card = card.child(rule()).child(
         row()
             .gap(7.0)
             .child(spacer())
