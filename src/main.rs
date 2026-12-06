@@ -220,11 +220,6 @@ impl State {
             Ok(desk) => {
                 let mut s = Self::from_desk(desk);
                 s.onboarding = s.desk.needs_onboarding();
-                // Reads installation metadata only; no token lookup, sign-in or network request.
-                if let Ok(account) = auth::current_account() {
-                    s.account_checked = true;
-                    s.account = account;
-                }
                 s
             }
             Err(err) => {
