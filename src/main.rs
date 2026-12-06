@@ -1913,7 +1913,7 @@ fn onboarding(width: f32, inset: f32) -> El {
                     col()
                         .grow(1.0)
                         .min_w(0.0)
-                        .child(label("Optional", 12.0, 530.0, SOFT)),
+                        .child(label("No account needed", 12.0, 530.0, SOFT)),
                 )
                 .child(button(
                     "start-chatgpt",
