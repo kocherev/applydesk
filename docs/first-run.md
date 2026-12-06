@@ -14,7 +14,7 @@ On a clean workspace, with the network disconnected, choose **Open workspace** f
 | Add a role | Manually add “Support engineer” at “Example Studio,” with the URL `https://example.org/jobs/42`. | One card appears in Found. If a user starts with an unsupported or closed posting, keep their input and offer manual entry. A board search with zero matches offers retry or manual entry. |
 | Check where a role came from | Search and add one live employer result. | Employer posting link, match context and published or unknown dates remain visible. Location matches do not claim real-world eligibility. |
 | Review the packet | Add “Wrote six help articles” as confirmed experience and “Ask about weekend coverage” as the role note. Open the packet. | Verify title, URL, the six articles and the question. Unknown achievements, results, dates and qualifications stay blank or flagged. Only selected evidence appears. |
-| Approve one action | Copy the reviewed packet. If a drafting provider is connected, separately preview and confirm one request. | Local copy works offline. Closing the provider preview sends nothing. A successful draft is editable or copyable, with no change to application status. The user reviews every claim before using it. |
+| Approve one action | Copy the reviewed packet. If a drafting provider is connected, separately preview and confirm one request. | Local copy works offline. Closing the provider preview sends nothing. A successful draft is copyable for review and editing, with no change to application status. The user reviews every claim before using it. |
 | Track the application | Move to Ready. Open Applied and cancel once, then confirm after a simulated manual submission. | Ready and cancel preserve the previous state and submission date. Confirmation alone records Applied and the submission date. Opening an employer URL leaves the status unchanged. |
 | Follow up | Record “Sam (fictional)” and “Thursday — send work sample”. Reopen the app and copy the follow-up draft. | The same role, contact, date or next action, and application state appear after restart. Copying the draft sends no message. |
 | Track an outcome | Record Offer. On separate fictional applications record Accepted and Declined, then relaunch. | The board distinguishes an open offer, an accepted offer and a declined offer. Each outcome belongs to its role. Recording an offer keeps the existing Kanban stage and submission date. An employer rejection stays distinct from an offer the applicant declines. |
@@ -23,7 +23,7 @@ Repeat the profile step with résumé-only and LinkedIn-plus-facts inputs. Revie
 
 ## Optional connections
 
-Open Provider accounts from an existing local board. Each choice identifies the tool, who bills it, what it can access, and the next action. Returning from any of these flows must preserve the role, the packet and the local tracker.
+Open Provider accounts from a regular local workspace. For a live smoke test, use a fresh `APPLYDESK_DATA_PATH` and fictional data only; **Try demo** keeps sign-in and drafting off. A fresh board path does not isolate account credentials in macOS Keychain. Each choice identifies the tool, who bills it, what it can access, and the next action. Returning from any of these flows must preserve the role, the packet and the local tracker.
 
 | Scenario | Exercise | Pass condition |
 | --- | --- | --- |

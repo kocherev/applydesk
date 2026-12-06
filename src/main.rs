@@ -3277,7 +3277,10 @@ mod tests {
     fn compact_application_confirmation_never_moves_stage_on_cancel() {
         let mut rt = application(State::preview).headless_runtime(
             (740.0, 590.0),
-            Env { system_dark: false, scale: 1.0 },
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
         );
         let index = rt.state.selected.unwrap();
         let original_stage = rt.state.desk.jobs[index].stage;

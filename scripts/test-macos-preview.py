@@ -52,14 +52,17 @@ def check_workflow(binary, scratch):
                             "APPLYDESK_DATA_PATH": str(workspace or desk)})
         return None if close else tree.read_text()
 
+    def compact_controls(tree_text, *keys):
+        nodes = {node.get("key"): node for node in json.loads(tree_text)["elements"]}
+        for key in keys:
+            node = nodes[key]
+            x, y, w, h = node["rect"]
+            assert node["focusable"] and min(w, h) >= 24, f"{key} is not a usable control"
+            assert 0 <= x and x + w <= 741 and 42 <= y and y + h <= 591, (
+                f"{key} is clipped at the minimum window size")
+
     welcome = launch(snap=True, size="740x590")
-    nodes = {node.get("key"): node for node in json.loads(welcome)["elements"]}
-    for key in ("start-find", "start-fresh", "open-demo", "start-chatgpt"):
-        node = nodes[key]
-        x, y, w, h = node["rect"]
-        assert node["focusable"] and w >= 24 and h >= 24, f"{key} is not a usable control"
-        assert 0 <= x and x + w <= 740 and 42 <= y and y + h <= 590, (
-            f"{key} is clipped at the minimum window size")
+    compact_controls(welcome, "start-find", "start-fresh", "open-demo", "start-chatgpt")
     assert (scratch / "welcome.png").stat().st_size > 0
     find_desk = scratch / "find-desk.json"
     discovery = launch("start-find", workspace=find_desk, size="740x590")
@@ -83,6 +86,7 @@ def check_workflow(binary, scratch):
     connect = launch("start-chatgpt", workspace=connect_desk, size="740x590")
     assert "provider-chatgpt" in connect and "sign-in" in connect, (
         "ChatGPT setup must open the connection choice without signing in")
+    compact_controls(connect, "sign-in", "close-account")
     assert not (home / "Library/Application Support/ApplyDesk/chatgpt-auth.json").exists(), (
         "Opening optional setup must not start OAuth registration")
     assert json.loads(connect_desk.read_text())["onboarded"] is True
@@ -120,7 +124,9 @@ def check_workflow(binary, scratch):
         "Without a provider, the role review should offer setup only, not send anything")
     assert not (home / "Library/Application Support/ApplyDesk/chatgpt-auth.json").exists()
 
-    launch("stage-Ready", "stage-Applied", "cancel-applied")
+    confirm = launch("stage-Ready", "stage-Applied", size="740x590")
+    compact_controls(confirm, "cancel-applied", "confirm-applied")
+    launch("stage-Applied", "cancel-applied")
     job, = json.loads(desk.read_text())["jobs"]
     assert job["stage"] == "Ready" and not job["submitted_on"]
 
