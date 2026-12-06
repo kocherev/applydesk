@@ -2398,25 +2398,53 @@ fn dialog(s: &State, _height: f32) -> El {
 }
 
 fn account_dialog(s: &State) -> El {
+    let pane = |content| {
+        col()
+            .key("account-pane")
+            .w_full()
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .px(24.0)
+            .py(28.0)
+            .center_y()
+            .scroll(ScrollSpec::default())
+            .child(content)
+    };
+    let base = col()
+        .key("account-dialog")
+        .labelled_by("account-heading")
+        .w_full()
+        .min_w(0.0)
+        .max_w(510.0)
+        .gap(14.0)
+        .child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .flex_wrap()
+                .center_y()
+                .child(label("Provider accounts", 23.0, 710.0, INK).key("account-heading"))
+                .child(spacer())
+                .child(button("close-account", "Done", false, State::close_account)),
+        );
     if s.demo {
-        let card = modal("account-dialog", 420.0, |s| s.account_open = false)
-            .labelled_by("account-heading")
-            .child(label("Drafting providers", 22.0, 700.0, INK).key("account-heading"))
+        return pane(base
             .child(paragraph(
-                "This demo uses fictional roles. Switch to your workspace to connect a drafting provider.",
+                "This demo uses fictional roles. Open your workspace to connect a drafting provider.",
                 13.0, SOFT,
             ))
-            .child(rule())
-            .child(row().w_full().gap(8.0).flex_wrap()
-                .child(spacer())
-                .child(button("close-account", "Done", false, |s| s.account_open = false))
-                .child(button("return-to-workspace", "Back to your workspace", true, State::start_fresh)));
-        return scrim("account-scrim", card);
+            .child(row().w_full().justify_end().flex_wrap()
+                .child(button("return-to-workspace", "Back to your workspace", true, State::start_fresh))));
     }
+
     let busy = s.pending.is_some();
-    let mut card = modal("account-dialog", 475.0, State::close_account)
-        .labelled_by("account-heading")
-        .child(label("Drafting providers", 23.0, 710.0, INK).key("account-heading"))
+    let mut card = base
+        .child(paragraph(
+            "Optional. ApplyDesk sends a packet only after you review and confirm it.",
+            13.0,
+            SOFT,
+        ))
         .child(
             row()
                 .w_full()
@@ -2592,8 +2620,7 @@ fn account_dialog(s: &State) -> El {
                 )),
         );
     }
-    scrim(
-        "account-scrim",
+    pane(
         card.child(rule()).child(
             row()
                 .w_full()
@@ -2602,7 +2629,6 @@ fn account_dialog(s: &State) -> El {
                 .flex_wrap()
                 .children(secondary)
                 .child(spacer())
-                .child(button("close-account", "Done", false, State::close_account))
                 .children(action),
         ),
     )
