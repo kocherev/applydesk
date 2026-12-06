@@ -77,6 +77,12 @@ enum Tab {
     FollowUp,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TrackerControl {
+    Stage,
+    Outcome,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Provider {
     #[default]
@@ -124,6 +130,7 @@ struct State {
     demo: bool,
     add_open: bool,
     confirm_applied: bool,
+    tracker_control: Option<TrackerControl>,
     manual: bool,
     discover: bool,
     keywords: TextEdit,
@@ -173,6 +180,7 @@ impl State {
             demo: false,
             add_open: false,
             confirm_applied: false,
+            tracker_control: None,
             manual: false,
             discover: false,
             keywords: TextEdit::new(""),
@@ -276,6 +284,7 @@ impl State {
     }
 
     fn select(&mut self, index: usize) {
+        self.tracker_control = None;
         if let Some(j) = self.desk.jobs.get(index) {
             self.selected = Some(index);
             self.notes = TextEdit::new(&j.notes);
@@ -317,7 +326,12 @@ impl State {
         }
     }
 
+    fn toggle_tracker_control(&mut self, next: TrackerControl) {
+        self.tracker_control = (self.tracker_control != Some(next)).then_some(next);
+    }
+
     fn choose_stage(&mut self, stage: Stage) {
+        self.tracker_control = None;
         if stage == Stage::Applied
             && self
                 .selected
@@ -331,6 +345,9 @@ impl State {
     }
 
     fn set_filter(&mut self, stage: Option<Stage>) {
+        if !self.leave_tool_pane() {
+            return;
+        }
         self.persist_changed();
         self.filter = stage;
         self.screen = Screen::Workspace;
@@ -369,8 +386,46 @@ impl State {
         });
     }
 
+    // Sidebar navigation should never silently discard an edit or abandon sign-in.
+    fn in_tool_pane(&self) -> bool {
+        self.add_open || self.profile_editor.is_some() || self.account_open || self.fit_open
+    }
+
+    fn leave_tool_pane(&mut self) -> bool {
+        if self.pending.is_some() && !self.pending_add {
+            return false;
+        }
+        if self
+            .profile_editor
+            .as_ref()
+            .is_some_and(|editor| editor.profile() != self.desk.profile)
+        {
+            self.show_error("Save or cancel your profile changes first.");
+            return false;
+        }
+        self.profile_editor = None;
+        if self.add_open {
+            self.cancel_add();
+        }
+        if self.account_open {
+            self.close_account();
+        }
+        self.fit_open = false;
+        self.tracker_control = None;
+        true
+    }
+
+    fn open_add(&mut self) {
+        if self.leave_tool_pane() {
+            self.add_open = true;
+            self.discover = false;
+            self.manual = false;
+            self.error = false;
+        }
+    }
+
     fn open_discovery(&mut self) {
-        if self.pending.is_some() {
+        if !self.leave_tool_pane() {
             return;
         }
         self.add_open = true;
@@ -485,6 +540,9 @@ impl State {
     }
 
     fn show_account(&mut self) {
+        if self.account_open || !self.leave_tool_pane() {
+            return;
+        }
         self.account_open = true;
         self.switch_provider(Provider::ChatGpt);
     }
@@ -1158,6 +1216,9 @@ fn rail(s: &State, width: f32, inset: f32) -> El {
                         })
                         .hover_fill(HOVER)
                         .on_press(move |s: &mut State| {
+                            if !s.leave_tool_pane() {
+                                return;
+                            }
                             s.persist_changed();
                             if s.screen == Screen::Board {
                                 s.filter = None;
@@ -1214,16 +1275,22 @@ fn rail(s: &State, width: f32, inset: f32) -> El {
                 .w_full()
                 .px(9.0)
                 .gap(2.0)
-                .child(side_action("add-role", "Add role", &ADD, false, |s| {
-                    s.add_open = true;
-                    s.error = false;
-                }))
+                .child(side_action(
+                    "add-role",
+                    "Add role",
+                    &ADD,
+                    s.add_open,
+                    State::open_add,
+                ))
                 .child(side_action(
                     "view-board",
                     "Application board",
                     &BOARD,
-                    s.screen == Screen::Board,
+                    !s.in_tool_pane() && s.screen == Screen::Board,
                     |s| {
+                        if !s.leave_tool_pane() {
+                            return;
+                        }
                         s.persist_changed();
                         s.screen = Screen::Board;
                     },
@@ -1232,7 +1299,7 @@ fn rail(s: &State, width: f32, inset: f32) -> El {
                     "view-queue",
                     "All roles",
                     &FOLDER,
-                    s.screen == Screen::Workspace && s.filter.is_none(),
+                    !s.in_tool_pane() && s.screen == Screen::Workspace && s.filter.is_none(),
                     |s| s.set_filter(None),
                 )),
         )
@@ -1294,24 +1361,22 @@ fn rail(s: &State, width: f32, inset: f32) -> El {
                     "profile",
                     "Work profile",
                     &FILE,
-                    false,
+                    s.profile_editor.is_some(),
                     State::open_profile,
                 ))
                 .child(side_action(
                     "account",
                     "Provider accounts",
                     &ACCOUNT,
-                    false,
+                    s.account_open,
                     State::show_account,
                 ))
                 .children(s.demo.then(|| {
-                    side_action(
-                        "exit-demo",
-                        "Leave demo",
-                        &FOLDER,
-                        false,
-                        State::start_fresh,
-                    )
+                    side_action("exit-demo", "Leave demo", &FOLDER, false, |s| {
+                        if s.leave_tool_pane() {
+                            s.start_fresh();
+                        }
+                    })
                 })),
         )
 }
@@ -1657,15 +1722,37 @@ fn inspector(s: &State, width: f32) -> El {
                 })),
         );
     };
-    let mut stages = row().gap(3.0).center_y().flex_wrap().min_w(0.0);
-    for stage in Stage::ALL {
-        stages = stages.child(active_choice(
-            format!("stage-{}", stage.label()),
-            stage.label(),
-            j.stage == stage,
-            move |s| s.choose_stage(stage),
-        ));
+    let mut stage_choices = row().gap(4.0).flex_wrap();
+    if s.tracker_control == Some(TrackerControl::Stage) {
+        for stage in Stage::ALL {
+            stage_choices = stage_choices.child(active_choice(
+                format!("stage-{}", stage.label()),
+                stage.label(),
+                j.stage == stage,
+                move |s| s.choose_stage(stage),
+            ));
+        }
     }
+    let controls = row()
+        .w_full()
+        .gap(8.0)
+        .flex_wrap()
+        .child(button(
+            "edit-stage",
+            format!("Stage: {} ▾", j.stage.label()),
+            false,
+            |s| {
+                s.toggle_tracker_control(TrackerControl::Stage);
+            },
+        ))
+        .child(button(
+            "edit-outcome",
+            format!("Outcome: {} ▾", j.outcome.label()),
+            false,
+            |s| {
+                s.toggle_tracker_control(TrackerControl::Outcome);
+            },
+        ));
     let mut tabs = row().gap(4.0).flex_wrap();
     for (tab, title) in [
         (Tab::Overview, "Overview"),
@@ -1676,15 +1763,14 @@ fn inspector(s: &State, width: f32) -> El {
             format!("tab-{title}"),
             title,
             s.tab == tab,
-            move |s| s.tab = tab,
+            move |s| {
+                s.tab = tab;
+                s.tracker_control = None;
+            },
         ));
     }
     let body = match s.tab {
-        Tab::Overview => col()
-            .w_full()
-            .gap(18.0)
-            .child(profile_ui::outcomes(j))
-            .child(overview(j, s.demo)),
+        Tab::Overview => overview(j, s.demo),
         Tab::Packet => packet(s),
         Tab::FollowUp => followup(s),
     };
@@ -1730,19 +1816,10 @@ fn inspector(s: &State, width: f32) -> El {
                     )
                 }))
         }))
-        .child(
-            row()
-                .w_full()
-                .px(8.0)
-                .py(5.0)
-                .gap(7.0)
-                .center_y()
-                .flex_wrap()
-                .radius(8.0)
-                .fill(PANEL)
-                .border(1.0, STROKE)
-                .child(label("Stage", 11.5, 535.0, SOFT))
-                .child(stages),
+        .child(controls)
+        .children((s.tracker_control == Some(TrackerControl::Stage)).then_some(stage_choices))
+        .children(
+            (s.tracker_control == Some(TrackerControl::Outcome)).then(|| profile_ui::outcomes(j)),
         )
         .children(
             (!j.submitted_on.is_empty())
@@ -1909,12 +1986,12 @@ fn onboarding(width: f32, inset: f32) -> El {
                 .w_full()
                 .gap(12.0)
                 .center_y()
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(label("No account needed", 12.0, 530.0, SOFT)),
-                )
+                .child(col().grow(1.0).min_w(0.0).child(label(
+                    "No account needed",
+                    12.0,
+                    530.0,
+                    SOFT,
+                )))
                 .child(button(
                     "start-chatgpt",
                     "Connect ChatGPT",
@@ -2427,7 +2504,12 @@ fn fit_dialog(s: &State) -> El {
         s.error = false;
     };
     let job = s.selected.and_then(|i| s.desk.jobs.get(i));
-    let mut card = modal("fit-dialog", 520.0, dismiss)
+    let mut card = col()
+        .w_full()
+        .max_w(520.0)
+        .gap(12.0)
+        .padding(22.0)
+        .key("fit-dialog")
         .labelled_by("fit-heading")
         .child(label("Ask about this role", 22.0, 690.0, INK).key("fit-heading"))
         .children(job.map(|job| paragraph(format!("{} at {}", job.title, job.company), 14.0, INK)))
@@ -2485,7 +2567,13 @@ fn fit_dialog(s: &State) -> El {
             s.show_account();
         }));
     }
-    scrim("fit-scrim", card.child(rule()).child(actions))
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .items_center()
+        .child(card.child(rule()).child(actions))
+        .scroll(ScrollSpec::default())
 }
 
 fn draft_dialog(s: &State) -> El {
@@ -2658,6 +2746,17 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         "Application board"
     };
+    let (title, symbol) = if s.account_open {
+        ("Providers", &ACCOUNT)
+    } else if s.profile_editor.is_some() {
+        ("Work profile", &FILE)
+    } else if s.add_open {
+        (if s.discover { "Find roles" } else { "Add role" }, &SEARCH)
+    } else if s.fit_open {
+        ("Role question", &FILE)
+    } else {
+        (title, if workspace { &FILE } else { &BOARD })
+    };
     let bar = row()
         .w_full()
         .h(BAR)
@@ -2665,14 +2764,22 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .gap(7.0)
         .center_y()
         .window_drag()
-        .child(icon(if workspace { &FILE } else { &BOARD }, 15.0, DIM))
+        .child(icon(symbol, 15.0, DIM))
         .child(
             label(title, 12.5, 510.0, INK)
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate(),
         );
-    let main = if workspace {
+    let main = if s.account_open {
+        account_dialog(s)
+    } else if let Some(profile) = profile_ui::dialog(s, cx.window_size().1) {
+        profile
+    } else if s.add_open {
+        dialog(s, cx.window_size().1)
+    } else if s.fit_open {
+        fit_dialog(s)
+    } else if workspace {
         inspector(s, document_width).key("role-document")
     } else {
         board(s, available).key("board-lanes")
@@ -2696,18 +2803,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(status_bar(s)),
         );
 
-    if let Some(profile) = profile_ui::dialog(s, cx.window_size().1) {
-        root = root.child(profile);
-    }
-    if s.add_open {
-        root = root.child(dialog(s, cx.window_size().1));
-    }
-    if s.account_open {
-        root = root.child(account_dialog(s));
-    }
-    if s.fit_open {
-        root = root.child(fit_dialog(s));
-    }
     if s.draft_preview.is_some() || s.draft_output.is_some() {
         root = root.child(draft_dialog(s));
     }
@@ -2736,6 +2831,26 @@ fn main() {
 }
 
 fn shortcuts(s: &mut State, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if key.key == rune::Key::Escape
+        && !s.confirm_applied
+        && s.draft_preview.is_none()
+        && s.draft_output.is_none()
+    {
+        if s.account_open {
+            s.close_account();
+        } else if s.profile_editor.is_some() {
+            s.profile_editor = None;
+            s.error = false;
+        } else if s.add_open {
+            s.cancel_add();
+        } else if s.fit_open {
+            s.fit_open = false;
+            s.error = false;
+        } else if s.tracker_control.take().is_none() {
+            return false;
+        }
+        return true;
+    }
     if s.onboarding
         || s.add_open
         || s.account_open
@@ -2752,8 +2867,7 @@ fn shortcuts(s: &mut State, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if key.is_command('f') {
         tx.focus("search", true);
     } else if key.is_command('n') {
-        s.add_open = true;
-        s.error = false;
+        s.open_add();
     } else {
         return false;
     }
@@ -3167,6 +3281,7 @@ mod tests {
                 scale: 1.0,
             },
         );
+        click(&mut rt, "edit-outcome");
         click(&mut rt, "outcome-Offer");
         assert_eq!(rt.state.desk.jobs[0].outcome, model::Outcome::Offer);
         assert_eq!(rt.state.desk.jobs[0].stage, Stage::Ready);
@@ -3214,6 +3329,7 @@ mod tests {
         let index = rt.state.selected.unwrap();
         let original_stage = rt.state.desk.jobs[index].stage;
         assert_ne!(original_stage, Stage::Applied);
+        click(&mut rt, "edit-stage");
         click(&mut rt, "stage-Applied");
         assert!(rt.state.confirm_applied);
         assert_eq!(rt.state.desk.jobs[index].stage, original_stage);
@@ -3221,6 +3337,7 @@ mod tests {
         assert!(!rt.state.confirm_applied);
         assert_eq!(rt.state.desk.jobs[index].stage, original_stage);
         assert!(rt.state.desk.jobs[index].submitted_on.is_empty());
+        click(&mut rt, "edit-stage");
         click(&mut rt, "stage-Applied");
         click(&mut rt, "confirm-applied");
         assert_eq!(rt.state.desk.jobs[index].stage, Stage::Applied);
@@ -3246,6 +3363,7 @@ mod tests {
         assert!(matches!(rt.state.screen, Screen::Board));
         click(&mut rt, "board-job-0");
         assert!(matches!(rt.state.screen, Screen::Workspace));
+        click(&mut rt, "edit-stage");
         click(&mut rt, "stage-Applied");
         if rt.state.confirm_applied {
             click(&mut rt, "confirm-applied");
@@ -3282,6 +3400,7 @@ mod tests {
         let index = rt.state.selected.unwrap();
         assert_eq!(rt.state.desk.jobs[index].title, "UI Test Engineer");
         assert_eq!(rt.state.desk.jobs[index].stage, Stage::Found);
+        click(&mut rt, "edit-stage");
         click(&mut rt, "stage-Applied");
         assert!(rt.state.confirm_applied);
         assert_eq!(rt.state.desk.jobs[index].stage, Stage::Found);

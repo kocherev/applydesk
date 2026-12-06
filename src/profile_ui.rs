@@ -37,7 +37,7 @@ impl Editor {
 
 impl State {
     pub(super) fn open_profile(&mut self) {
-        if self.pending.is_some() {
+        if self.profile_editor.is_some() || !self.leave_tool_pane() {
             return;
         }
         self.profile_editor = Some(Editor::from(&self.desk.profile));
@@ -153,6 +153,7 @@ impl State {
     }
 
     pub(super) fn choose_outcome(&mut self, outcome: Outcome) {
+        self.tracker_control = None;
         let Some(index) = self.selected else {
             return;
         };
@@ -304,11 +305,7 @@ pub(super) fn outcomes(j: &Job) -> El {
             move |s| s.choose_outcome(outcome),
         ));
     }
-    col()
-        .gap(4.0)
-        .w_full()
-        .child(label("Outcome", 12.0, 660.0, INK))
-        .child(choices)
+    choices
 }
 
 pub(super) fn outcome_badge(j: &Job) -> Option<El> {

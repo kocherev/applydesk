@@ -129,21 +129,21 @@ def check_workflow(binary, scratch):
         "Without a provider, the role review should offer setup only, not send anything")
     assert not (home / "Library/Application Support/ApplyDesk/chatgpt-auth.json").exists()
 
-    confirm = launch("stage-Ready", "stage-Applied", size="740x590")
+    confirm = launch("edit-stage", "stage-Ready", "edit-stage", "stage-Applied", size="740x590")
     compact_controls(confirm, "cancel-applied", "confirm-applied")
-    launch("stage-Applied", "cancel-applied")
+    launch("edit-stage", "stage-Applied", "cancel-applied")
     job, = json.loads(desk.read_text())["jobs"]
     assert job["stage"] == "Ready" and not job["submitted_on"]
 
-    launch("stage-Applied", "confirm-applied", "tab-Follow-up",
+    launch("edit-stage", "stage-Applied", "confirm-applied", "tab-Follow-up",
            ("contacts", "Sam (fictional)"), ("follow-up", "Thursday - send work sample"),
            "save-followup")
     job, = json.loads(desk.read_text())["jobs"]
     assert job["stage"] == "Applied" and job["submitted_on"]
-    launch("outcome-Offer", "outcome-Accepted offer")
+    launch("edit-outcome", "outcome-Offer", "edit-outcome", "outcome-Accepted offer")
     job, = json.loads(desk.read_text())["jobs"]
     assert job["stage"] == "Applied" and job["outcome"] == "Accepted"
-    launch("outcome-Open")
+    launch("edit-outcome", "outcome-Open")
     follow_up = launch("tab-Follow-up", "copy-follow-up")
     for value in ["Sam (fictional)", "Thursday - send work sample", "copy-follow-up"]:
         assert value in follow_up, f"Follow-up after relaunch is missing {value!r}"
