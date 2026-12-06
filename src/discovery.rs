@@ -1,5 +1,6 @@
 //! Read-only employer feeds. Search terms and profile information stay local.
 use super::{Job, clean_url, date, discover_greenhouse, greenhouse_key, parse_job, public_get};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::Deserialize;
 use std::{collections::HashSet, fmt, thread};
 use url::Url;
@@ -194,6 +195,7 @@ struct AshbyPost {
     #[serde(default)]
     secondary_locations: Vec<AshbyLocation>,
     workplace_type: Option<String>,
+    description_plain: Option<String>,
     job_url: String,
     apply_url: Option<String>,
     published_at: Option<String>,
@@ -252,6 +254,11 @@ impl AshbyPost {
             apply_url: apply.unwrap_or_else(|| url.clone()).into(),
             url: url.into(),
             workplace_type: self.workplace_type.unwrap_or_default(),
+            description: self
+                .description_plain
+                .as_deref()
+                .map(super::bounded_posting_text)
+                .unwrap_or_default(),
             last_published: self.published_at.unwrap_or_default(),
             first_seen: date(),
             ..Job::default()
@@ -328,8 +335,17 @@ fn has_phrase(text: &str, phrase: &str) -> bool {
     !phrase.is_empty() && format!(" {text} ").contains(&format!(" {phrase} "))
 }
 
+fn normalize_role(s: &str) -> String {
+    format!(" {} ", words(s))
+        .replace(" fde ", " forward deployed engineer ")
+        .replace(" fullstack ", " full stack ")
+        .replace(" artificial intelligence ", " ai ")
+        .trim()
+        .to_owned()
+}
+
 fn role_matches(query: &str, title: &str) -> bool {
-    let title = words(title);
+    let title = normalize_role(title);
     if query == "product designer" {
         return [
             "product designer",
@@ -358,7 +374,7 @@ fn bay_area(target: &str) -> bool {
     )
 }
 
-// Restrict inferred geography to known aliases. Keep other ambiguous labels visible.
+// Only map known aliases; other labels remain visible as unverified.
 const BAY_CITIES: &[&str] = &[
     "san francisco",
     "sf bay area",
@@ -368,7 +384,19 @@ const BAY_CITIES: &[&str] = &[
     "san jose",
 ];
 const OTHER_CITIES: &[&str] = &[
-    "tel aviv", "berlin", "london", "new york", "paris", "dublin", "austin", "seattle", "toronto",
+    "tel aviv",
+    "berlin",
+    "london",
+    "new york",
+    "paris",
+    "dublin",
+    "austin",
+    "seattle",
+    "toronto",
+    "miami",
+    "boston",
+    "chicago",
+    "los angeles",
 ];
 
 fn starts_place(place: &str, city: &str) -> bool {
@@ -378,55 +406,205 @@ fn starts_place(place: &str, city: &str) -> bool {
             .is_some_and(|tail| tail.starts_with(' '))
 }
 
+fn us_remote(place: &str, remote: bool) -> bool {
+    matches!(
+        place,
+        "remote united states"
+            | "united states remote"
+            | "us remote"
+            | "remote us"
+            | "remote usa"
+            | "usa remote"
+            | "remote us only"
+            | "us only remote"
+            | "remote north america"
+            | "north america remote"
+    ) || (remote && matches!(place, "north america" | "united states" | "us" | "usa"))
+}
+
+fn exact_city(place: &str, target: &str) -> bool {
+    if bay_area(target) {
+        return matches!(
+            place,
+            "san francisco bay area" | "sf bay area" | "san francisco"
+        ) || BAY_CITIES.iter().any(|city| {
+            place.strip_prefix(city).is_some_and(|suffix| {
+                matches!(
+                    suffix,
+                    " ca"
+                        | " california"
+                        | " ca usa"
+                        | " ca united states"
+                        | " california united states"
+                        | " california usa"
+                        | " bay area"
+                )
+            })
+        });
+    }
+    if matches!(
+        target,
+        "miami" | "miami fl" | "miami florida" | "miami fl us" | "miami fl usa"
+    ) {
+        return matches!(
+            place,
+            "miami"
+                | "miami fl"
+                | "miami florida"
+                | "miami fl us"
+                | "miami fl usa"
+                | "miami fl united states"
+                | "miami florida united states"
+                | "miami florida usa"
+        );
+    }
+    starts_place(place, target)
+}
+
+fn explicit_exclusion(place: &str, target: &str) -> bool {
+    let padded = format!(" {place} ");
+    let Some((_, banned)) = [
+        " excluding ",
+        " excludes ",
+        " except for ",
+        " except ",
+        " not available in ",
+        " not eligible in ",
+        " not hiring in ",
+    ]
+    .iter()
+    .find_map(|marker| padded.split_once(marker)) else {
+        return false;
+    };
+    let aliases: &[&str] = if bay_area(target) {
+        &["california", "ca", "san francisco", "sf bay area"]
+    } else if starts_place(target, "miami") || matches!(target, "fl" | "florida") {
+        &["florida", "fl", "miami"]
+    } else {
+        &[target]
+    };
+    aliases.iter().any(|alias| has_phrase(banned, alias))
+}
+
+fn normalize_location(input: &str) -> String {
+    format!(" {} ", words(input))
+        .replace(" u s a ", " usa ")
+        .replace(" u s ", " us ")
+        .trim()
+        .to_owned()
+}
+
+/// Describe the source of an imported or manually added listing without reading its URL.
+pub fn listing_source(job: &Job) -> &'static str {
+    match JobKey::parse(&job.id) {
+        Ok(JobKey::Greenhouse { .. }) => "Greenhouse",
+        Ok(JobKey::Ashby { .. }) => "Ashby",
+        Err(_) => "Manual entry",
+    }
+}
+
+/// Verify the same title predicate used in discovery against a selected listing.
+pub fn listing_title_matches(job: &Job, query: &str) -> bool {
+    let query = normalize_role(query);
+    !query.is_empty() && role_matches(&query, &job.title)
+}
+
+/// Verify listing location labels against a raw search value.
+pub fn listing_location_match(job: &Job, query: &str) -> Option<LocationMatch> {
+    let query = normalize_location(query);
+    if query.is_empty() {
+        return None;
+    }
+    location_match(&query, job)
+}
+
+// The labels describe what the posting supports, not a payroll or visa guarantee.
 fn location_match(target: &str, job: &Job) -> Option<LocationMatch> {
     let looking_bay = bay_area(target);
+    let remote_only = matches!(
+        target,
+        "remote" | "us remote" | "remote us" | "remote united states" | "united states remote"
+    );
+    let us_only = remote_only && target != "remote";
+    let looking_miami = starts_place(target, "miami") || matches!(target, "fl" | "florida");
     let known_target = BAY_CITIES
         .iter()
         .chain(OTHER_CITIES)
         .find(|city| starts_place(target, city));
-    let places = job.location.split(['•', ';']).map(words);
+    let is_remote = job.workplace_type.eq_ignore_ascii_case("remote");
+    let is_local = job.workplace_type.eq_ignore_ascii_case("hybrid")
+        || job.workplace_type.eq_ignore_ascii_case("onsite");
     let mut ambiguous = false;
-    for place in places {
-        if looking_bay {
-            // "San Jose, Costa Rica" and "San Francisco de Macorís" are different places.
-            if matches!(place.as_str(), "san francisco bay area" | "sf bay area")
-                || BAY_CITIES.iter().any(|city| {
-                    place.strip_prefix(city).is_some_and(|suffix| {
-                        matches!(
-                            suffix,
-                            " ca"
-                                | " california"
-                                | " ca usa"
-                                | " ca united states"
-                                | " california united states"
-                                | " california usa"
-                                | " bay area"
-                        )
-                    })
-                })
-                || place == "san francisco"
-            {
+    let exclude_broad = job
+        .location
+        .split(['•', ';'])
+        .map(normalize_location)
+        .any(|place| explicit_exclusion(&place, target));
+    for place in job.location.split(['•', ';']).map(normalize_location) {
+        if explicit_exclusion(&place, target) || (exclude_broad && us_remote(&place, is_remote)) {
+            continue;
+        }
+        let remote_label = has_phrase(&place, "remote");
+        let explicitly_local = is_local
+            || has_phrase(&place, "hybrid")
+            || has_phrase(&place, "on site")
+            || has_phrase(&place, "onsite")
+            || has_phrase(&place, "commuting distance");
+        let broad_us = !explicitly_local && us_remote(&place, is_remote);
+        let worldwide = !explicitly_local && has_phrase(&place, "worldwide");
+        let country_restricted = place.starts_with("remote ")
+            && [
+                "europe",
+                "eu",
+                "emea",
+                "apac",
+                "canada",
+                "united kingdom",
+                "uk",
+            ]
+            .iter()
+            .any(|region| has_phrase(&place, region));
+        if remote_only {
+            if explicitly_local || (us_only && country_restricted) {
+                continue;
+            }
+            if broad_us || worldwide || (!us_only && place == "remote") {
                 return Some(LocationMatch::Matched);
             }
-        } else if target != "remote" && starts_place(&place, target) {
+            ambiguous |= is_remote
+                || remote_label
+                || place.is_empty()
+                || matches!(
+                    place.as_str(),
+                    "flexible" | "north america" | "united states"
+                );
+            continue;
+        }
+        if (looking_bay || looking_miami) && (broad_us || worldwide) {
             return Some(LocationMatch::Matched);
         }
-        let remote_area = matches!(
-            place.as_str(),
-            "remote united states"
-                | "united states remote"
-                | "us remote"
-                | "remote us"
-                | "remote usa"
-                | "remote north america"
-        ) || (job.workplace_type.eq_ignore_ascii_case("remote")
-            && matches!(
-                place.as_str(),
-                "north america" | "united states" | "us" | "usa"
-            ));
-        if looking_bay && remote_area {
+        if !remote_label && exact_city(&place, target) {
             return Some(LocationMatch::Matched);
         }
+        if country_restricted && (looking_bay || looking_miami) {
+            continue;
+        }
+        if explicitly_local && (looking_bay || known_target.is_some()) {
+            let cities = BAY_CITIES
+                .iter()
+                .chain(OTHER_CITIES)
+                .filter(|city| has_phrase(&place, city))
+                .collect::<Vec<_>>();
+            let covers_target = cities.iter().any(|city| {
+                (looking_bay && BAY_CITIES.contains(city)) || Some(*city) == known_target
+            });
+            if !cities.is_empty() && !covers_target {
+                // A "remote" label does not override a specific commuting requirement.
+                continue;
+            }
+        }
+        // A US-wide label followed by an explicit exclusion is not positively matched.
+        // Other unrecognized policies still remain visible for checking.
         let named_place = BAY_CITIES
             .iter()
             .chain(OTHER_CITIES)
@@ -434,11 +612,28 @@ fn location_match(target: &str, job: &Job) -> Option<LocationMatch> {
         let known_other = named_place.is_some()
             && ((looking_bay && named_place.is_some_and(|city| !BAY_CITIES.contains(city)))
                 || (known_target.is_some() && named_place != known_target));
-        ambiguous |= !known_other
-            || has_phrase(&place, "remote")
-            || job.workplace_type.eq_ignore_ascii_case("remote");
+        ambiguous |= !known_other || remote_label || is_remote;
     }
     ambiguous.then_some(LocationMatch::Unknown)
+}
+
+// Ashby documents publishedAt as "last published", not necessarily the first opening:
+// https://developers.ashbyhq.com/docs/public-job-posting-api
+// Never sort by updated_at or the day ApplyDesk first saw a posting.
+fn publication_time(job: &Job) -> Option<DateTime<Utc>> {
+    [&job.first_published, &job.last_published]
+        .into_iter()
+        .find_map(|stamp| {
+            DateTime::parse_from_rfc3339(stamp)
+                .ok()
+                .map(|date| date.with_timezone(&Utc))
+                .or_else(|| {
+                    NaiveDate::parse_from_str(stamp, "%Y-%m-%d")
+                        .ok()?
+                        .and_hms_opt(0, 0, 0)
+                        .map(|date| date.and_utc())
+                })
+        })
 }
 
 #[derive(Clone, Copy)]
@@ -469,8 +664,8 @@ const STARTERS: [Starter; 8] = [
 
 /// Search the curated employer boards. No role, location or profile is sent.
 pub fn discover_starters(role: &str, location: &str) -> Result<DiscoveryResults, String> {
-    let role = words(role);
-    let location = words(location);
+    let role = normalize_role(role);
+    let location = normalize_location(location);
     if role.is_empty() || location.is_empty() {
         return Err("Enter a desired role and location.".into());
     }
@@ -517,12 +712,16 @@ fn collect_results<const N: usize>(
         ));
     }
     hits.sort_by(|a, b| {
-        (a.location_match, &a.job.company, &a.job.title, &a.job.id).cmp(&(
-            b.location_match,
-            &b.job.company,
-            &b.job.title,
-            &b.job.id,
-        ))
+        a.location_match
+            .cmp(&b.location_match)
+            .then_with(|| publication_time(&b.job).cmp(&publication_time(&a.job)))
+            .then_with(|| {
+                (&a.job.company, &a.job.title, &a.job.id).cmp(&(
+                    &b.job.company,
+                    &b.job.title,
+                    &b.job.id,
+                ))
+            })
     });
     Ok(DiscoveryResults {
         hits,
@@ -554,6 +753,8 @@ mod tests {
             "id": UUID, "title":"Mobile Product Designer", "isListed":true,
             "location":"North America","workplaceType":"Remote", "secondaryLocations":[{"location":"Toronto"}],
             "publishedAt":"2026-08-03T01:00:00Z",
+            "descriptionPlain":"Build accessible employer-facing workflows.",
+            "descriptionHtml":"<p>Do not read this field.</p>",
             "jobUrl":format!("https://jobs.ashbyhq.com/example/{UUID}"),
             "applyUrl":format!("https://jobs.ashbyhq.com/example/{UUID}/application")
         })
@@ -668,6 +869,10 @@ mod tests {
         assert_eq!(job.id, format!("ashby:example:{UUID}"));
         assert!(job.first_published.is_empty() && job.updated_at.is_empty());
         assert_eq!(job.last_published, "2026-08-03T01:00:00Z");
+        assert_eq!(
+            job.description,
+            "Build accessible employer-facing workflows."
+        );
         assert_eq!(job.apply_url, row["applyUrl"]);
         assert_eq!(job.url, row["jobUrl"]);
         assert!(job.location.contains("Toronto"));
@@ -781,7 +986,7 @@ mod tests {
             "Remote",
             "Flexible",
             "North America • London",
-            "US remote excluding CA",
+            "Remote - San Francisco Bay Area",
         ] {
             let job = Job {
                 location: location.into(),
@@ -818,6 +1023,142 @@ mod tests {
             "Senior Interaction Designer"
         ));
         assert!(!role_matches("product designer", "Production Designer"));
+    }
+
+    #[test]
+    fn aliases_improve_recall_without_mixing_roles() {
+        let job = |title: &str| Job {
+            title: title.into(),
+            ..Job::default()
+        };
+        assert!(listing_title_matches(
+            &job("Senior FDE, Voice"),
+            "Forward deployed engineer"
+        ));
+        assert!(listing_title_matches(
+            &job("Forward-Deployed Engineer"),
+            "FDE"
+        ));
+        assert!(!listing_title_matches(
+            &job("Forward Deployed Product Manager"),
+            "FDE"
+        ));
+        assert!(listing_title_matches(
+            &job("Fullstack Engineer"),
+            "Full Stack Engineer"
+        ));
+        assert!(listing_title_matches(
+            &job("Artificial Intelligence Engineer"),
+            "AI Engineer"
+        ));
+        assert!(!listing_title_matches(
+            &job("Senior ML Engineer"),
+            "AI Engineer"
+        ));
+        assert!(!listing_title_matches(&job("Senior ML Engineer"), "   "));
+    }
+
+    #[test]
+    fn remote_location_uses_policy_not_city_name_or_workplace_shortcut() {
+        let job = |loc: &str, workplace: &str| Job {
+            location: loc.into(),
+            workplace_type: workplace.into(),
+            ..Job::default()
+        };
+        for label in ["U.S. Remote", "Remote (United States)", "United States"] {
+            let domestic = job(label, "Remote");
+            assert_eq!(
+                listing_location_match(&domestic, "Miami, FL"),
+                Some(LocationMatch::Matched),
+                "{label}"
+            );
+            assert_eq!(
+                listing_location_match(&domestic, "U.S. remote"),
+                Some(LocationMatch::Matched),
+                "{label}"
+            );
+        }
+        for label in [
+            "US Remote excluding FL and CA",
+            "US remote; Not available in Florida",
+            "Remote Canada",
+            "Seattle, WA",
+        ] {
+            assert_eq!(
+                listing_location_match(&job(label, ""), "Miami, FL"),
+                None,
+                "{label}"
+            );
+        }
+        let commuting = job(
+            "Remote - San Francisco (within commuting distance)",
+            "Hybrid",
+        );
+        assert_eq!(listing_location_match(&commuting, "Remote"), None);
+        assert_eq!(listing_location_match(&commuting, "Miami, FL"), None);
+        assert_eq!(
+            listing_location_match(&job("San Francisco", "OnSite"), "Remote"),
+            None
+        );
+        assert_eq!(
+            listing_location_match(&job("Remote - San Francisco", "Remote"), "Miami"),
+            Some(LocationMatch::Unknown)
+        );
+        assert_eq!(
+            listing_location_match(&job("Miami, Florida", "OnSite"), "Miami, FL"),
+            Some(LocationMatch::Matched)
+        );
+        assert_ne!(
+            listing_location_match(&job("Miami, Oklahoma", "OnSite"), "Miami, FL"),
+            Some(LocationMatch::Matched)
+        );
+    }
+
+    #[test]
+    fn discovery_orders_true_publication_dates_but_not_edits_or_first_seen() {
+        let row = |id: &str, first: &str, last: &str, edited: &str| Job {
+            id: id.into(),
+            title: "Engineer".into(),
+            location: "Miami, FL".into(),
+            first_published: first.into(),
+            last_published: last.into(),
+            updated_at: edited.into(),
+            first_seen: "2099-01-01".into(),
+            ..Job::default()
+        };
+        let results = collect_results(
+            "engineer",
+            "miami fl",
+            [(
+                "example",
+                Ok(vec![
+                    row("gh:example:1", "2025-01-01", "", "2026-12-06T23:59:00Z"),
+                    row("gh:example:2", "", "", "2026-12-06T23:59:00Z"),
+                    row("ashby:example:3", "", "2026-12-01T11:00:00-05:00", ""),
+                    row("gh:example:4", "2026-12-01T15:00:00Z", "", ""),
+                    row("ashby:example:5", "", "not-a-date", ""),
+                ]),
+            )],
+        )
+        .unwrap();
+        let ids = results
+            .page(0)
+            .iter()
+            .map(|hit| hit.job.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            [
+                "ashby:example:3",
+                "gh:example:4",
+                "gh:example:1",
+                "ashby:example:5",
+                "gh:example:2"
+            ]
+        );
+        let unknown = &results.page(0)[4].job;
+        assert!(unknown.first_published.is_empty() && unknown.last_published.is_empty());
+        assert_eq!(listing_source(unknown), "Greenhouse");
     }
 
     #[test]
