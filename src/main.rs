@@ -1074,20 +1074,32 @@ fn side_action(
 }
 
 fn matches(s: &State, j: &Job) -> bool {
-    let q = s.search.text.trim().to_lowercase();
-    s.filter.is_none_or(|f| f == j.stage)
-        && (q.is_empty()
-            || [&j.title, &j.company, &j.location]
-                .iter()
-                .any(|v| v.to_lowercase().contains(&q)))
+    if s.screen == Screen::Workspace && s.filter.is_some_and(|stage| stage != j.stage) {
+        return false;
+    }
+    let query = s.search.text.trim();
+    if query.is_empty() {
+        return true;
+    }
+    let searchable = format!(
+        "{} {} {} {}",
+        j.title, j.company, j.location, j.workplace_type
+    )
+    .to_lowercase();
+    query
+        .split_whitespace()
+        .all(|word| searchable.contains(&word.to_lowercase()))
 }
 
 fn rail(s: &State, width: f32, inset: f32) -> El {
-    let mut groups = col().w_full().gap(5.0);
+    let mut groups = col()
+        .w_full()
+        .gap(6.0)
+        .child(label("SAVED ROLES", 9.5, 640.0, DIM).px(8.0).py(3.0));
     let mut visible = 0;
     for stage in Stage::ALL {
         let count = s.desk.jobs.iter().filter(|j| j.stage == stage).count();
-        let current = s.filter == Some(stage);
+        let current = s.screen == Screen::Workspace && s.filter == Some(stage);
         let mut group = col().w_full().gap(2.0).child(
             row()
                 .key(format!("filter-{}", stage.label()))
@@ -1096,11 +1108,12 @@ fn rail(s: &State, width: f32, inset: f32) -> El {
                 .focusable(true)
                 .hit()
                 .w_full()
-                .h(26.0)
+                .h(28.0)
                 .px(8.0)
                 .gap(7.0)
                 .center_y()
-                .radius(4.0)
+                .radius(6.0)
+                .fill(if current { HOVER } else { Color::TRANSPARENT })
                 .hover_fill(HOVER)
                 .on_press(move |s: &mut State| s.set_filter((!current).then_some(stage)))
                 .child(el().size(6.0, 6.0).radius(3.0).fill(stage_tone(stage)))
@@ -1113,7 +1126,7 @@ fn rail(s: &State, width: f32, inset: f32) -> El {
                 .child(spacer())
                 .child(label(count.to_string(), 11.0, 450.0, DIM)),
         );
-        if s.filter.is_none_or(|f| f == stage) {
+        if s.screen == Screen::Board || s.filter.is_none_or(|f| f == stage) {
             for (i, j) in s
                 .desk
                 .jobs
@@ -1131,7 +1144,7 @@ fn rail(s: &State, width: f32, inset: f32) -> El {
                         .focusable(true)
                         .hit()
                         .w_full()
-                        .h(42.0)
+                        .h(38.0)
                         .pl(13.0)
                         .pr(6.0)
                         .gap(8.0)
@@ -1145,6 +1158,9 @@ fn rail(s: &State, width: f32, inset: f32) -> El {
                         .hover_fill(HOVER)
                         .on_press(move |s: &mut State| {
                             s.persist_changed();
+                            if s.screen == Screen::Board {
+                                s.filter = None;
+                            }
                             s.select(i);
                             s.tab = Tab::Overview;
                             s.screen = Screen::Workspace;
@@ -1166,8 +1182,15 @@ fn rail(s: &State, width: f32, inset: f32) -> El {
         }
         groups = groups.child(group);
     }
-    if visible == 0 && !s.search.text.is_empty() {
-        groups = groups.child(paragraph("No matching roles.", 12.0, SOFT).px(8.0));
+    if visible == 0 {
+        let empty = if !s.search.text.trim().is_empty() {
+            "No matching roles."
+        } else if s.desk.jobs.is_empty() {
+            "Add a role to start your list."
+        } else {
+            "No roles in this stage."
+        };
+        groups = groups.child(paragraph(empty, 11.5, SOFT).px(8.0).py(6.0));
     }
     col()
         .w(width)
@@ -1227,15 +1250,30 @@ fn rail(s: &State, width: f32, inset: f32) -> El {
                     .child(
                         text_input(&s.search, TextStyle::new(12.0, 440.0))
                             .key("search")
-                            .label("Find a role")
+                            .label("Search saved roles")
                             .single_line()
                             .grow(1.0)
                             .min_w(0.0)
                             .color(INK)
-                            .placeholder("Find a role", DIM)
+                            .placeholder("Search roles", DIM)
                             .on_edit(|s: &mut State| &mut s.search),
                     )
-                    .child(label("⌘F", 10.0, 480.0, DIM)),
+                    .child(if s.search.text.is_empty() {
+                        label("⌘F", 10.0, 480.0, DIM)
+                    } else {
+                        row()
+                            .key("clear-rail-search")
+                            .role("button")
+                            .label("Clear saved role search")
+                            .focusable(true)
+                            .hit()
+                            .size(22.0, 22.0)
+                            .center()
+                            .radius(5.0)
+                            .hover_fill(HOVER)
+                            .on_press(|s: &mut State| s.search.clear())
+                            .child(label("×", 14.0, 500.0, DIM))
+                    }),
             ),
         )
         .child(
@@ -1250,8 +1288,7 @@ fn rail(s: &State, width: f32, inset: f32) -> El {
                 .w_full()
                 .px(9.0)
                 .py(10.0)
-                .gap(4.0)
-                .child(rule())
+                .gap(2.0)
                 .child(side_action(
                     "profile",
                     "Work profile",
@@ -1296,7 +1333,7 @@ fn overview(j: &Job, demo: bool) -> El {
         model::discovery::listing_source(j)
     };
     let fit_summary = if j.found_for_role.is_empty() {
-        "No search match recorded. Check this role against your preferences.".into()
+        "No search match recorded.".into()
     } else {
         format!(
             "Found for “{}” in “{}”. {}",
@@ -1336,7 +1373,7 @@ fn overview(j: &Job, demo: bool) -> El {
             SOFT,
         ));
     }
-    let mut dates = row().w_full().gap(18.0).flex_wrap();
+    let mut dates = row().w_full().gap(14.0).flex_wrap();
     for (title, value) in [
         ("First published", &j.first_published),
         ("Last published", &j.last_published),
@@ -1345,37 +1382,56 @@ fn overview(j: &Job, demo: bool) -> El {
     ] {
         dates = dates.child(
             col()
-                .gap(4.0)
+                .gap(3.0)
                 .grow(1.0)
-                .child(label(title, 12.0, 450.0, DIM))
+                .min_w(106.0)
+                .child(label(title, 11.5, 480.0, DIM))
                 .child(label(date_value(value), 13.0, 525.0, INK)),
         );
     }
     col()
-        .gap(13.0)
+        .gap(20.0)
         .w_full()
         .child(
             col()
                 .w_full()
                 .padding(12.0)
-                .gap(6.0)
-                .radius(8.0)
+                .gap(7.0)
+                .radius(10.0)
                 .fill(INSET)
                 .border(1.0, STROKE)
-                .child(label("Source & fit", 14.0, 630.0, INK))
-                .child(paragraph(source, 12.0, DIM))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .flex_wrap()
+                        .center_y()
+                        .child(label("Source and fit", 14.0, 620.0, INK))
+                        .child(spacer())
+                        .child(pill(source, SOFT)),
+                )
                 .child(paragraph(fit_summary, 13.0, INK))
                 .child(paragraph(
                     "Search match is not a qualification or work-authorization check.",
                     12.0,
                     DIM,
                 ))
-                .children(
-                    (!demo)
-                        .then(|| button("ask-fit", "Ask about this role", false, State::open_fit)),
-                ),
+                .children((!demo).then(|| {
+                    row().w_full().child(button(
+                        "ask-fit",
+                        "Ask about this role",
+                        false,
+                        State::open_fit,
+                    ))
+                })),
         )
-        .child(dates)
+        .child(
+            col()
+                .w_full()
+                .gap(7.0)
+                .child(label("Posting dates", 14.0, 610.0, INK))
+                .child(dates),
+        )
         .children((!j.description.is_empty()).then(|| {
             col()
                 .w_full()
@@ -1387,7 +1443,6 @@ fn overview(j: &Job, demo: bool) -> El {
                     SOFT,
                 ))
         }))
-        .child(el().h(4.0))
         .child(
             col()
                 .gap(3.0)
@@ -1610,8 +1665,10 @@ fn inspector(s: &State, width: f32) -> El {
                 .child(label(
                     if empty {
                         "Add your first role"
-                    } else {
+                    } else if s.search.text.trim().is_empty() {
                         "No role selected"
+                    } else {
+                        "No role open"
                     },
                     24.0,
                     590.0,
@@ -1620,8 +1677,10 @@ fn inspector(s: &State, width: f32) -> El {
                 .child(paragraph(
                     if empty {
                         "Search by role and location, or save a posting you already found."
+                    } else if s.search.text.trim().is_empty() {
+                        "Select a saved role in the sidebar."
                     } else {
-                        "Select a role in the sidebar or change your search."
+                        "Select a search result in the sidebar or clear the search."
                     },
                     14.0,
                     SOFT,
@@ -1648,7 +1707,7 @@ fn inspector(s: &State, width: f32) -> El {
                 })),
         );
     };
-    let mut stages = row().gap(3.0).center_y().flex_wrap();
+    let mut stages = row().gap(3.0).center_y().flex_wrap().min_w(0.0);
     for stage in Stage::ALL {
         stages = stages.child(active_choice(
             format!("stage-{}", stage.label()),
@@ -1657,7 +1716,7 @@ fn inspector(s: &State, width: f32) -> El {
             move |s| s.choose_stage(stage),
         ));
     }
-    let mut tabs = row().gap(3.0);
+    let mut tabs = row().gap(4.0).flex_wrap();
     for (tab, title) in [
         (Tab::Overview, "Overview"),
         (Tab::Packet, "Packet"),
@@ -1671,7 +1730,11 @@ fn inspector(s: &State, width: f32) -> El {
         ));
     }
     let body = match s.tab {
-        Tab::Overview => overview(j, s.demo).child(profile_ui::outcomes(j)),
+        Tab::Overview => col()
+            .w_full()
+            .gap(18.0)
+            .child(profile_ui::outcomes(j))
+            .child(overview(j, s.demo)),
         Tab::Packet => packet(s),
         Tab::FollowUp => followup(s),
     };
@@ -1689,17 +1752,8 @@ fn inspector(s: &State, width: f32) -> El {
     let apply_url = j.apply_url.clone();
     let document = col()
         .w(width)
-        .gap(15.0)
-        .py(24.0)
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(icon(&FILE, 15.0, DIM))
-                .child(label("Role details", 12.0, 490.0, DIM))
-                .child(spacer())
-                .child(pill(j.stage.label(), stage_tone(j.stage))),
-        )
+        .gap(16.0)
+        .py(21.0)
         .child(
             col()
                 .w_full()
@@ -1726,6 +1780,20 @@ fn inspector(s: &State, width: f32) -> El {
                     )
                 }))
         }))
+        .child(
+            row()
+                .w_full()
+                .px(8.0)
+                .py(5.0)
+                .gap(7.0)
+                .center_y()
+                .flex_wrap()
+                .radius(8.0)
+                .fill(PANEL)
+                .border(1.0, STROKE)
+                .child(label("Stage", 11.5, 535.0, SOFT))
+                .child(stages),
+        )
         .children(
             (!j.submitted_on.is_empty())
                 .then(|| label(format!("Submitted {}", j.submitted_on), 12.0, 500.0, MINT)),
@@ -1733,41 +1801,22 @@ fn inspector(s: &State, width: f32) -> El {
         .child(rule())
         .child(tabs)
         .child(body);
-    let dock = row()
-        .w(width)
-        .px(10.0)
-        .py(6.0)
-        .gap(7.0)
-        .center_y()
-        .flex_wrap()
-        .radius(11.0)
-        .fill(PANEL)
-        .border(1.0, STROKE)
-        .shadow(2.0, 7.0, Color::BLACK.alpha(0.06))
-        .child(label("Stage", 12.0, 520.0, SOFT))
-        .child(stages)
-        .child(spacer());
-    col()
-        .grow(1.0)
-        .min_h(0.0)
-        .w_full()
-        .items_center()
-        .child(
-            col()
-                .w_full()
-                .items_center()
-                .child(document)
-                .scroll(ScrollSpec::default())
-                .grow(1.0)
-                .min_h(0.0),
-        )
-        .child(dock)
+    col().grow(1.0).min_h(0.0).w_full().items_center().child(
+        col()
+            .w_full()
+            .items_center()
+            .child(document)
+            .scroll(ScrollSpec::default())
+            .grow(1.0)
+            .min_h(0.0),
+    )
 }
 
 fn board(s: &State, width: f32) -> El {
-    let compact = width < 710.0;
+    // Five stage labels and cards need at least 132 pt per lane.
+    let compact = width < 740.0;
     let mut columns = if compact {
-        col().w_full().gap(14.0)
+        col().w_full().gap(13.0)
     } else {
         row().w_full().gap(10.0).grow(1.0).min_h(0.0)
     };
@@ -1790,22 +1839,22 @@ fn board(s: &State, width: f32) -> El {
                     .focusable(true)
                     .hit()
                     .w_full()
-                    .padding(11.0)
-                    .gap(5.0)
+                    .padding(10.0)
+                    .gap(4.0)
                     .radius(7.0)
+                    .continuous_corners()
                     .fill(PANEL)
                     .border(1.0, STROKE)
                     .hover_fill(INSET)
                     .on_press(move |s: &mut State| {
                         s.persist_changed();
                         s.filter = None;
-                        s.search.clear();
                         s.select(i);
                         s.tab = Tab::Overview;
                         s.screen = Screen::Workspace;
                     })
+                    .child(label(&j.title, 13.0, 585.0, INK).w_full().wrap())
                     .child(label(&j.company, 11.5, 475.0, DIM).w_full().wrap())
-                    .child(label(&j.title, 13.0, 575.0, INK).w_full().wrap())
                     .children(profile_ui::outcome_badge(j))
                     .children(
                         (!j.follow_up.is_empty() && j.outcome == model::Outcome::None).then(|| {
@@ -1819,11 +1868,28 @@ fn board(s: &State, width: f32) -> El {
             );
         }
         if count == 0 {
-            cards = cards.child(label("No roles", 12.0, 450.0, DIM).px(4.0));
+            cards = cards.child(
+                paragraph(
+                    if s.search.text.trim().is_empty() {
+                        "No roles"
+                    } else {
+                        "No matches"
+                    },
+                    11.5,
+                    DIM,
+                )
+                .px(4.0)
+                .py(2.0),
+            );
         }
         let lane = col()
-            .gap(9.0)
+            .gap(8.0)
             .min_w(0.0)
+            .padding(8.0)
+            .radius(10.0)
+            .continuous_corners()
+            .fill(INSET)
+            .border(1.0, STROKE)
             .child(
                 row()
                     .w_full()
@@ -1832,8 +1898,7 @@ fn board(s: &State, width: f32) -> El {
                     .child(pill(stage.label(), stage_tone(stage)))
                     .child(spacer())
                     .child(label(count.to_string(), 12.0, 475.0, DIM)),
-            )
-            .child(rule());
+            );
         columns = columns.child(if compact {
             lane.w_full().child(cards)
         } else {
@@ -1846,14 +1911,18 @@ fn board(s: &State, width: f32) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .padding(20.0)
-        .gap(17.0)
+        .padding(18.0)
+        .gap(14.0)
         .child(
             col()
                 .gap(5.0)
                 .child(label("Application board", 25.0, 590.0, INK))
                 .child(paragraph(
-                    "Open a role to review its packet or change its stage.",
+                    if s.search.text.trim().is_empty() {
+                        "Open a role to review it or change its stage."
+                    } else {
+                        "Showing saved roles that match your sidebar search."
+                    },
                     13.0,
                     SOFT,
                 )),
