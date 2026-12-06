@@ -2047,7 +2047,7 @@ fn onboarding(width: f32, inset: f32) -> El {
         .gap(15.0)
         .child(label("Your job search", 32.0, 650.0, INK).w_full().wrap())
         .child(paragraph(
-            "Find roles, prepare a tailored application, and keep track of who to follow up with.",
+            "Find roles, tailor your application, and track replies.",
             15.0,
             SOFT,
         ))
@@ -2203,6 +2203,16 @@ fn dialog(s: &State, _height: f32) -> El {
                 |s| &mut s.title,
             ));
     }
+    let action = if s.pending.is_some() {
+        "Reading…"
+    } else if s.manual {
+        "Save role"
+    } else if s.discover {
+        "Find roles"
+    } else {
+        "Import role"
+    };
+    let submit = || button("confirm-add", action, true, State::add).disabled(s.pending.is_some());
     if s.discover {
         body = body
             .child(
@@ -2224,25 +2234,26 @@ fn dialog(s: &State, _height: f32) -> El {
                         |s| &mut s.discovery_location,
                     ))),
             )
-            .children((!s.demo).then(|| {
+            .child(
                 row()
                     .gap(8.0)
                     .center_y()
                     .flex_wrap()
-                    .child(
+                    .child(submit())
+                    .children((!s.demo).then(|| {
                         button(
                             "save-search-defaults",
-                            "Save search defaults",
+                            "Save defaults",
                             false,
                             State::save_search_defaults,
                         )
-                        .disabled(s.pending.is_some()),
-                    )
+                        .disabled(s.pending.is_some())
+                    }))
                     .children(
                         (s.notice == "Search defaults saved on this Mac.")
                             .then(|| label("Saved on this Mac", 11.0, 500.0, MINT)),
-                    )
-            }));
+                    ),
+            );
         if let Some(results) = s
             .discoveries
             .as_ref()
@@ -2349,22 +2360,13 @@ fn dialog(s: &State, _height: f32) -> El {
             && s.discoveries.is_some()
             && s.notice != "Search defaults saved on this Mac."))
         .then(|| paragraph(s.notice.clone(), 12.0, if s.error { ERROR } else { SOFT }));
-    let action = if s.pending.is_some() {
-        "Reading…"
-    } else if s.manual {
-        "Save role"
-    } else if s.discover {
-        "Find roles"
-    } else {
-        "Import role"
-    };
     let footer = row()
         .w_full()
         .gap(7.0)
         .flex_wrap()
         .child(spacer())
         .child(button("cancel-add", "Close", false, State::cancel_add))
-        .child(button("confirm-add", action, true, State::add).disabled(s.pending.is_some()));
+        .children((!s.discover).then(submit));
     col()
         .key("add-dialog")
         .labelled_by("add-dialog-heading")
