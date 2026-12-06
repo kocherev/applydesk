@@ -45,7 +45,7 @@ printf '%s\n' "$libraries" | awk '
 version=$(sed -nE '/^\[package\]$/,/^\[/s/^version *= *"([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' Cargo.toml)
 [ -n "$version" ] || fail "Expected a numeric three-part Cargo package version."
 
-build=5  # Increase for each distributed bundle, including rebuilds of one Cargo version.
+build=6  # Increase for each distributed bundle, including rebuilds of one Cargo version.
 
 mkdir -p dist
 stage=$(mktemp -d "$PWD/dist/.stage.XXXXXX")

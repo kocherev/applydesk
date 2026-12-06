@@ -3269,6 +3269,33 @@ mod tests {
     }
 
     #[test]
+    fn inline_tools_do_not_overlay_or_silently_discard_profile_edits() {
+        let mut rt = application(State::preview).headless_runtime(
+            (740.0, 590.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        click(&mut rt, "profile");
+        assert!(rt.find("profile-dialog").is_some());
+        assert!(rt.find("profile-scrim").is_none());
+        paste(&mut rt, "profile-resume", "Not saved yet");
+        click(&mut rt, "view-board");
+        assert!(rt.state.profile_editor.is_some());
+        assert!(rt.state.error);
+        assert!(rt.state.desk.profile.resume.is_empty());
+        click(&mut rt, "close-profile");
+        click(&mut rt, "add-role");
+        assert!(rt.find("add-dialog").is_some());
+        assert!(rt.find("add-scrim").is_none());
+        click(&mut rt, "account");
+        assert!(rt.state.account_open && !rt.state.add_open);
+        assert!(rt.find("account-scrim").is_none());
+        assert!(rt.state.pending.is_none()); // demo must remain offline
+    }
+
+    #[test]
     fn narrow_workspace_profile_and_keyboard() {
         let mut rt = application(State::preview).headless_runtime(
             (740.0, 590.0),
