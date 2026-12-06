@@ -93,6 +93,11 @@ def check_workflow(binary, scratch):
 
     demo = launch("open-demo", "view-board", "board-job-0", "tab-Packet")
     assert "copy-packet" in demo and not desk.exists(), "Demo must leave the local workspace empty"
+    compact_packet = launch("open-demo", "tab-Packet", size="740x590")
+    compact_controls(compact_packet, "copy-packet", "save-evidence")
+    copy_row = next(node["rect"] for node in json.loads(compact_packet)["elements"]
+                    if node.get("key") == "copy-packet")
+    assert copy_row[1] + copy_row[3] <= 562, "Packet actions must clear the status footer"
 
     started = launch("start-fresh")
     assert "empty-add" in started and "empty-profile" in started
