@@ -1409,38 +1409,34 @@ fn packet(s: &State) -> El {
     let chatgpt = s.can_draft(Provider::ChatGpt);
     let claude = s.can_draft(Provider::Claude);
     col()
-        .gap(11.0)
+        .gap(12.0)
         .w_full()
         .child(
             row()
                 .w_full()
                 .center_y()
-                .child(label("Prepare your packet", 17.0, 700.0, INK))
+                .gap(8.0)
+                .child(label("Application packet", 17.0, 700.0, INK))
                 .child(spacer())
                 .child(button(
                     "packet-profile",
-                    "Profile",
+                    "Edit profile",
                     false,
                     State::open_profile,
                 )),
         )
-        .child(paragraph(
-            "Use examples from your own work. Your notes only leave this app if you share them.",
-            13.0,
-            SOFT,
-        ))
         .child(note_field(
             "evidence",
-            "Reusable evidence",
+            "Work examples · shared across roles",
             &s.evidence,
-            "What you built, your role and the result",
+            "What you built, what you owned, and what changed",
             |s| &mut s.evidence,
         ))
         .child(note_field(
             "role-notes",
             "Notes for this role",
             &s.notes,
-            "Fit, gaps, draft answers and the résumé you’ll use",
+            "Why it fits, draft answers, and which résumé to use",
             |s| &mut s.notes,
         ))
         .child(
@@ -1448,84 +1444,155 @@ fn packet(s: &State) -> El {
                 .w_full()
                 .gap(8.0)
                 .flex_wrap()
-                .child(button(
-                    "save-evidence",
-                    "Save notes",
-                    false,
-                    State::save_evidence,
-                ))
                 .child(button_tx(
                     "copy-packet",
-                    "Copy packet",
+                    if s.demo {
+                        "Copy packet"
+                    } else {
+                        "Save & copy packet"
+                    },
                     true,
                     State::copy_packet,
                 ))
-                .children(chatgpt.then(|| {
-                    button("review-draft", "Review for ChatGPT", false, |s| {
-                        s.review_draft(Provider::ChatGpt)
-                    })
-                }))
-                .children(claude.then(|| {
-                    button("review-claude", "Review for Claude", false, |s| {
-                        s.review_draft(Provider::Claude)
-                    })
-                })),
+                .child(button(
+                    "save-evidence",
+                    if s.demo {
+                        "Keep notes in demo"
+                    } else {
+                        "Save notes"
+                    },
+                    false,
+                    State::save_evidence,
+                )),
         )
-        .children((!s.demo && !chatgpt && !claude).then(|| {
-            button(
-                "packet-providers",
-                "Connect a drafting provider",
-                false,
-                State::show_account,
-            )
-        }))
+        .child(rule())
+        .child(
+            col()
+                .gap(6.0)
+                .w_full()
+                .child(label("Draft with AI", 12.0, 630.0, INK))
+                .child(paragraph(
+                    if s.demo {
+                        "Leave demo mode to connect a provider."
+                    } else {
+                        "Review what will be shared before sending anything to a provider."
+                    },
+                    12.0,
+                    SOFT,
+                ))
+                .child(
+                    row()
+                        .gap(8.0)
+                        .flex_wrap()
+                        .children(chatgpt.then(|| {
+                            button("review-draft", "Review for ChatGPT", false, |s| {
+                                s.review_draft(Provider::ChatGpt)
+                            })
+                        }))
+                        .children(claude.then(|| {
+                            button("review-claude", "Review for Claude", false, |s| {
+                                s.review_draft(Provider::Claude)
+                            })
+                        }))
+                        .children((!s.demo && !chatgpt && !claude).then(|| {
+                            button(
+                                "packet-providers",
+                                "Connect a provider",
+                                false,
+                                State::show_account,
+                            )
+                        })),
+                ),
+        )
 }
 
 fn followup(s: &State) -> El {
     let draft = s.selected.and_then(|i| s.desk.follow_up_draft(i));
-    col().gap(11.0).w_full()
-        .child(label("Follow-up notes", 17.0, 700.0, INK))
-        .child(paragraph("Record who you spoke with and the date or action you owe. This stays on this Mac and won’t send reminders or messages.", 13.0, SOFT))
-        .child(note_field("contacts", "Contacts", &s.contacts,
-            "Recruiter or hiring manager, contact details, context", |s| &mut s.contacts))
-        .child(note_field("follow-up", "Next follow-up", &s.follow_up,
-            "Date, next step, and anything to prepare", |s| &mut s.follow_up))
-        .child(row().gap(8.0).child(button("save-followup", "Save follow-up", true, State::save_follow_up))
-            .children(draft.map(|draft| button_tx("copy-follow-up", "Copy follow-up draft", false, move |_, tx| {
-                tx.copy_then(draft.clone(), |s: &mut State, result, _| match result {
-                    Ok(()) => { s.notice = "Follow-up draft copied. Nothing was sent.".into(); s.error = false; },
-                    Err(err) => s.show_error(format!("Could not copy draft: {err:?}")),
-                });
-            }))))
+    let hint = if draft.is_some() {
+        "The draft is copied for you to edit and send. ApplyDesk won’t contact anyone."
+    } else {
+        "These notes are for you. ApplyDesk won’t send messages or reminders."
+    };
+    col()
+        .gap(12.0)
+        .w_full()
+        .child(label("Follow-up", 17.0, 700.0, INK))
+        .child(note_field(
+            "contacts",
+            "Who to contact",
+            &s.contacts,
+            "Name, contact details, and what you discussed",
+            |s| &mut s.contacts,
+        ))
+        .child(note_field(
+            "follow-up",
+            "Next step",
+            &s.follow_up,
+            "When to follow up and what to send or prepare",
+            |s| &mut s.follow_up,
+        ))
+        .child(
+            row()
+                .gap(8.0)
+                .flex_wrap()
+                .child(button(
+                    "save-followup",
+                    if s.demo {
+                        "Keep notes in demo"
+                    } else {
+                        "Save follow-up"
+                    },
+                    true,
+                    State::save_follow_up,
+                ))
+                .children(draft.map(|draft| {
+                    button_tx("copy-follow-up", "Copy draft", false, move |_, tx| {
+                        tx.copy_then(draft.clone(), |s: &mut State, result, _| match result {
+                            Ok(()) => {
+                                s.notice = "Follow-up draft copied. Nothing was sent.".into();
+                                s.error = false;
+                            }
+                            Err(err) => s.show_error(format!("Could not copy draft: {err:?}")),
+                        });
+                    })
+                })),
+        )
+        .child(paragraph(hint, 12.0, SOFT))
 }
 
 fn status_bar(s: &State) -> El {
-    let notice = if s.demo {
-        "Fictional roles • changes not saved"
-    } else if s.error {
-        &s.notice
-    } else if s.notes_are_dirty() || s.disk_dirty {
-        "Unsaved changes"
+    let dirty = s.notes_are_dirty() || s.disk_dirty;
+    let (persistence, tone) = if s.demo {
+        ("Demo · not saved", DIM)
+    } else if dirty {
+        ("Unsaved changes", SOFT)
     } else {
-        &s.notice
+        ("Saved on this device", MINT)
     };
+    let notice = s.notice.as_str();
+    let show_notice = !notice.is_empty()
+        && notice != "Saved on this device"
+        && notice != "Fictional roles • changes not saved"
+        && (!dirty || s.error || notice.contains("copied"));
     row()
         .h(28.0)
         .w_full()
         .px(16.0)
-        .gap(7.0)
+        .gap(12.0)
         .center_y()
         .child(
-            el().size(5.0, 5.0)
-                .radius(2.5)
-                .fill(if s.error { ERROR } else { MINT }),
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(el().size(5.0, 5.0).radius(2.5).fill(tone))
+                .child(label(persistence, 11.0, 530.0, tone)),
         )
-        .child(
+        .children(show_notice.then(|| {
             label(notice, 11.0, 440.0, if s.error { ERROR } else { DIM })
                 .grow(1.0)
                 .min_w(0.0)
-                .truncate(),
-        )
+                .truncate()
+        }))
 }
 
 fn inspector(s: &State, width: f32) -> El {
