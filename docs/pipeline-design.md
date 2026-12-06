@@ -1,0 +1,7 @@
+# Pipeline design
+
+- **Find, prepare, track.** [Teal's tracker](https://help.tealhq.com/en/articles/9524931-bookmarking-a-job) shows the value of keeping the posting and application material together. ApplyDesk starts directly with selected employer boards, then keeps the exact source link and listing excerpt beside the packet and follow-up.
+- **Saved criteria without setup debt.** [Linear's custom views](https://linear.app/docs/custom-views) distinguish temporary search from a saved preference. Role and location are explicit, locally stored defaults here. This is not a market-wide search or a claim about hiring odds.
+- **Explain before generating.** The saved card reports which search found it and whether the employer's location text was clear. Keep publication and update dates separate. Match phrases are about listing evidence, not employer-side screening, work authorization, or compensation.
+- **Optional model, not mandatory account.** Compare requirements against the listing and confirmed facts. The optional role question uses the reviewed payload and cannot change search preferences, modify the board, submit an application, or contact an employer. No email integration ships in this preview.
+- **Keep workflow logic in the app.** The [workflow skill](workflow-skills.md) is embedded with this build. An always-running MCP server adds no value to local search, manual apply, or packet review and would require a separate trust and permissions surface.

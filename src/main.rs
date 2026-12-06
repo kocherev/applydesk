@@ -49,7 +49,6 @@ const fn rgb(hex: u32) -> Color {
 }
 
 const BG: Color = rgb(0xf8f7f6);
-const RAIL: Color = rgb(0xecebe9);
 const PANEL: Color = rgb(0xffffff);
 const INSET: Color = rgb(0xf5f4f2);
 const HOVER: Color = rgb(0xe6e5e2);
@@ -62,6 +61,7 @@ const DARK_INK: Color = Color::WHITE;
 const MINT: Color = rgb(0x257151);
 const ERROR: Color = rgb(0xa83835);
 const BAR: f32 = 42.0;
+const MATERIAL_FALLBACK: Color = rgb(0xe8e7e5);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
@@ -101,6 +101,7 @@ enum DraftIntent {
     #[default]
     Application,
     Resume,
+    Fit,
 }
 
 enum TaskResult {
@@ -138,6 +139,8 @@ struct State {
     provider_tab: Provider,
     draft_provider: Provider,
     draft_intent: DraftIntent,
+    fit_open: bool,
+    fit_question: TextEdit,
     claude_account: Option<claude::Account>,
     claude_checked: bool,
     claude_key: TextEdit,
@@ -185,6 +188,8 @@ impl State {
             provider_tab: Provider::ChatGpt,
             draft_provider: Provider::ChatGpt,
             draft_intent: DraftIntent::Application,
+            fit_open: false,
+            fit_question: TextEdit::new(""),
             claude_account: None,
             claude_checked: false,
             claude_key: TextEdit::new("").secure(),
@@ -215,6 +220,11 @@ impl State {
             Ok(desk) => {
                 let mut s = Self::from_desk(desk);
                 s.onboarding = s.desk.needs_onboarding();
+                // Reads installation metadata only; no token lookup, sign-in or network request.
+                if let Ok(account) = auth::current_account() {
+                    s.account_checked = true;
+                    s.account = account;
+                }
                 s
             }
             Err(err) => {
@@ -247,6 +257,21 @@ impl State {
         let keep = self.waker.clone();
         *self = Self::preview();
         self.waker = keep;
+    }
+
+    fn start_with_search(&mut self) {
+        self.start_fresh();
+        if !self.error {
+            self.open_discovery();
+        }
+    }
+
+    fn start_with_chatgpt(&mut self) {
+        self.start_fresh();
+        if !self.error {
+            // Show the opt-in explanations; don't launch a browser or transmit data.
+            self.show_account();
+        }
     }
 
     fn show_error(&mut self, msg: impl Into<String>) {
@@ -357,10 +382,33 @@ impl State {
         self.manual = false;
         self.error = false;
         if self.keywords.text.is_empty() {
-            self.keywords = TextEdit::new(&self.desk.profile.target_role);
+            self.keywords = TextEdit::new(if self.desk.preferred_role.is_empty() {
+                &self.desk.profile.target_role
+            } else {
+                &self.desk.preferred_role
+            });
         }
         if self.discovery_location.text.is_empty() {
-            self.discovery_location = TextEdit::new(&self.desk.profile.target_location);
+            self.discovery_location = TextEdit::new(if self.desk.preferred_location.is_empty() {
+                &self.desk.profile.target_location
+            } else {
+                &self.desk.preferred_location
+            });
+        }
+    }
+
+    fn save_search_defaults(&mut self) {
+        let (role, location) = self.current_search();
+        if role.is_empty() || location.is_empty() || role.len() > 160 || location.len() > 160 {
+            self.show_error("Enter a role and location of up to 160 bytes each.");
+            return;
+        }
+        let old_role = std::mem::replace(&mut self.desk.preferred_role, role);
+        let old_location = std::mem::replace(&mut self.desk.preferred_location, location);
+        self.save("Search defaults saved on this Mac.");
+        if self.error {
+            self.desk.preferred_role = old_role;
+            self.desk.preferred_location = old_location;
         }
     }
 
@@ -412,8 +460,8 @@ impl State {
         self.error = false;
         if self.discover {
             let (role, location) = self.current_search();
-            if role.is_empty() || location.is_empty() {
-                self.show_error("Enter the role and location you want.");
+            if role.is_empty() || location.is_empty() || role.len() > 160 || location.len() > 160 {
+                self.show_error("Enter a role and location of up to 160 bytes each.");
                 return;
             }
             self.discoveries = None;
@@ -474,8 +522,19 @@ impl State {
     }
 
     fn connect(&mut self) {
-        self.run_in_background("Finish signing in in your browser…", || {
-            TaskResult::Account(auth::start_sign_in().map(Some))
+        if self.demo || self.pending.is_some() {
+            return;
+        }
+        let enable_usage = self.account.as_ref().is_some_and(|a| !a.plan_enabled);
+        self.run_in_background("Finish signing in in your browser…", move || {
+            TaskResult::Account(
+                if enable_usage {
+                    auth::enable_plan_usage()
+                } else {
+                    auth::start_sign_in()
+                }
+                .map(Some),
+            )
         });
     }
 
@@ -527,6 +586,32 @@ impl State {
         self.draft_preview = self.selected.and_then(|i| self.desk.packet(i));
     }
 
+    fn open_fit(&mut self) {
+        if !self.demo && self.pending.is_none() && self.selected.is_some() {
+            self.fit_question = TextEdit::new("");
+            self.fit_open = true;
+        }
+    }
+
+    fn review_fit(&mut self, provider: Provider) {
+        if !self.can_draft(provider) || self.pending.is_some() {
+            return;
+        }
+        let Some(payload) = self
+            .selected
+            .and_then(|i| self.desk.role_review_prompt(i, &self.fit_question.text))
+        else {
+            self.show_error("Enter a question of up to 1,200 bytes.");
+            return;
+        };
+        self.fit_open = false;
+        self.error = false;
+        self.draft_provider = provider;
+        self.draft_intent = DraftIntent::Fit;
+        self.draft_output = None;
+        self.draft_preview = Some(payload);
+    }
+
     fn send_draft(&mut self) {
         let provider = self.draft_provider;
         let intent = self.draft_intent;
@@ -544,6 +629,8 @@ impl State {
                     (Provider::Claude, DraftIntent::Application) => claude::draft_packet(&packet),
                     (Provider::ChatGpt, DraftIntent::Resume) => auth::draft_resume(&packet),
                     (Provider::Claude, DraftIntent::Resume) => claude::draft_resume(&packet),
+                    (Provider::ChatGpt, DraftIntent::Fit) => auth::review_fit(&packet),
+                    (Provider::Claude, DraftIntent::Fit) => claude::review_fit(&packet),
                 })
             },
         );
@@ -551,7 +638,36 @@ impl State {
 
     fn finish_import(&mut self, result: Result<Job, String>) {
         match result {
-            Ok(job) => {
+            Ok(mut job) => {
+                if let (Some((role, location)), Some(results)) =
+                    (&self.search_query, &self.discoveries)
+                {
+                    if results
+                        .page(self.discovery_offset)
+                        .iter()
+                        .any(|hit| hit.job.id == job.id)
+                    {
+                        job.found_for_role = role.clone();
+                        job.found_for_location = location.clone();
+                        job.found_location_note =
+                            if !model::discovery::listing_title_matches(&job, role) {
+                                "The refreshed title no longer matches the search.".into()
+                            } else {
+                                match model::discovery::listing_location_match(&job, location) {
+                                Some(LocationMatch::Matched) => {
+                                    "Listing matches the location filter.".into()
+                                }
+                                Some(LocationMatch::Unknown) => {
+                                    "Listing location is ambiguous. Verify eligibility.".into()
+                                }
+                                None => {
+                                    "The refreshed listing no longer matches the location filter."
+                                        .into()
+                                }
+                            }
+                            };
+                    }
+                }
                 self.persist_changed();
                 let existing = self.desk.jobs.iter().any(|known| known.id == job.id);
                 let index = self.desk.upsert(job);
@@ -566,6 +682,7 @@ impl State {
                 self.company.clear();
                 self.discoveries = None;
                 self.discovery_offset = 0;
+                self.search_query = None;
                 self.save(if existing {
                     "Listing refreshed. Your notes and stage were kept."
                 } else {
@@ -1059,7 +1176,7 @@ fn rail(s: &State, width: f32, inset: f32) -> El {
     col()
         .w(width)
         .h_full()
-        .fill(RAIL.alpha(0.78))
+        .fill(MATERIAL_FALLBACK)
         .system_material(rune::SystemMaterial::Sidebar)
         .child(
             row()
@@ -1177,6 +1294,19 @@ fn date_value(v: &str) -> String {
 }
 
 fn overview(j: &Job, demo: bool) -> El {
+    let source = if demo {
+        "Fictional example"
+    } else {
+        model::discovery::listing_source(j)
+    };
+    let fit_summary = if j.found_for_role.is_empty() {
+        "No search match recorded. Check this role against your preferences.".into()
+    } else {
+        format!(
+            "Found for “{}” in “{}”. {}",
+            j.found_for_role, j.found_for_location, j.found_location_note
+        )
+    };
     let mut fields = col().w_full();
     for (i, question) in j.questions.iter().enumerate() {
         fields = fields
@@ -1228,7 +1358,39 @@ fn overview(j: &Job, demo: bool) -> El {
     col()
         .gap(13.0)
         .w_full()
+        .child(
+            col()
+                .w_full()
+                .padding(12.0)
+                .gap(6.0)
+                .radius(8.0)
+                .fill(INSET)
+                .border(1.0, STROKE)
+                .child(label("Source & fit", 14.0, 630.0, INK))
+                .child(paragraph(source, 12.0, DIM))
+                .child(paragraph(fit_summary, 13.0, INK))
+                .child(paragraph(
+                    "Search match is not a qualification or work-authorization check.",
+                    12.0,
+                    DIM,
+                ))
+                .children(
+                    (!demo)
+                        .then(|| button("ask-fit", "Ask about this role", false, State::open_fit)),
+                ),
+        )
         .child(dates)
+        .children((!j.description.is_empty()).then(|| {
+            col()
+                .w_full()
+                .gap(5.0)
+                .child(label("Employer posting excerpt", 15.0, 630.0, INK))
+                .child(paragraph(
+                    j.description.chars().take(1_700).collect::<String>(),
+                    12.5,
+                    SOFT,
+                ))
+        }))
         .child(el().h(4.0))
         .child(
             col()
@@ -1642,94 +1804,119 @@ fn board(s: &State, width: f32) -> El {
 
 fn onboarding(width: f32, inset: f32) -> El {
     let step = |shape: &'static rune::Icon, title: &str, description: &str| {
-        row()
-            .w_full()
-            .gap(12.0)
-            .center_y()
+        col()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(5.0)
             .child(
                 row()
-                    .size(31.0, 31.0)
-                    .center()
-                    .radius(8.0)
-                    .fill(INSET)
-                    .border(1.0, STROKE)
-                    .child(icon(shape, 17.0, SOFT)),
+                    .gap(6.0)
+                    .center_y()
+                    .child(icon(shape, 15.0, SOFT))
+                    .child(label(title, 13.0, 590.0, INK)),
             )
-            .child(
-                col()
-                    .gap(2.0)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .child(label(title, 13.0, 560.0, INK))
-                    .child(paragraph(description, 12.5, SOFT)),
-            )
+            .child(paragraph(description, 13.0, SOFT))
     };
     let page = col()
-        .w((width - 64.0).min(465.0))
-        .gap(17.0)
+        .w((width - 56.0).min(560.0))
+        .padding(30.0)
+        .gap(18.0)
+        .radius(24.0)
+        .continuous_corners()
+        .fill(BG.alpha(0.94))
+        .border(1.0, Color::WHITE.alpha(0.85))
+        .shadow(7.0, 22.0, Color::BLACK.alpha(0.12))
         .child(
             row()
-                .size(48.0, 48.0)
+                .size(38.0, 38.0)
                 .center()
-                .radius(13.0)
+                .radius(11.0)
+                .continuous_corners()
                 .fill(PANEL)
                 .border(1.0, STROKE)
-                .shadow(2.0, 6.0, Color::BLACK.alpha(0.08))
-                .child(icon(&STACK, 28.0, INK)),
+                .child(icon(&STACK, 21.0, INK)),
         )
         .child(
             col()
                 .w_full()
-                .gap(7.0)
-                .child(label("Welcome to ApplyDesk", 30.0, 590.0, INK))
+                .gap(6.0)
+                .child(label("Your job search, in one place.", 29.0, 610.0, INK))
                 .child(paragraph(
-                    "Keep the posting, your evidence and your next follow-up together on this Mac.",
+                    "Find a role, prepare your application, and keep track of what happens next.",
                     15.0,
                     SOFT,
                 )),
         )
         .child(rule())
-        .child(step(
-            &FOLDER,
-            "Save a role",
-            "Search by role and location, or add a listing you already found.",
-        ))
-        .child(step(
-            &FILE,
-            "Prepare your packet",
-            "Review the employer’s questions and write down examples.",
-        ))
-        .child(step(
-            &BOARD,
-            "Track your application",
-            "Submit on the employer’s site, then move the role to Applied.",
-        ))
-        .child(rule())
+        .child(
+            row()
+                .w_full()
+                .gap(16.0)
+                .child(step(
+                    &FOLDER,
+                    "Find",
+                    "Search employer boards or save a posting.",
+                ))
+                .child(step(&FILE, "Prepare", "Match your experience to the role."))
+                .child(step(
+                    &BOARD,
+                    "Track",
+                    "Apply yourself, then log replies and follow-ups.",
+                )),
+        )
         .child(
             row()
                 .gap(8.0)
-                .child(button(
-                    "start-fresh",
-                    "Start fresh",
+                .flex_wrap()
+                .child(button_tx(
+                    "start-find",
+                    "Find my first role",
                     true,
-                    State::start_fresh,
+                    |s, tx| {
+                        s.start_with_search();
+                        if s.add_open {
+                            tx.focus("keywords", true);
+                        }
+                    },
                 ))
                 .child(button(
-                    "open-demo",
-                    "Try fictional demo",
+                    "start-fresh",
+                    "Open workspace",
                     false,
-                    State::start_demo,
-                )),
+                    State::start_fresh,
+                ))
+                .child(button("open-demo", "Try demo", false, State::start_demo)),
         )
-        .child(paragraph(
-            "No account required. You can connect a drafting provider later.",
-            12.0,
-            DIM,
-        ));
+        .child(rule())
+        .child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .center_y()
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(label("No account required", 13.0, 580.0, INK))
+                        .child(paragraph(
+                            "Optional: use ChatGPT to draft your packet.",
+                            12.0,
+                            SOFT,
+                        )),
+                )
+                .child(button(
+                    "start-chatgpt",
+                    "Set up ChatGPT",
+                    false,
+                    State::start_with_chatgpt,
+                )),
+        );
     col()
         .w_full()
         .h_full()
-        .fill(BG)
+        .fill(MATERIAL_FALLBACK)
+        .system_material(rune::SystemMaterial::Glass)
         .child(
             row()
                 .w_full()
@@ -1848,7 +2035,26 @@ fn dialog(s: &State, height: f32) -> El {
                 &s.discovery_location,
                 "e.g. San Francisco or Remote",
                 |s| &mut s.discovery_location,
-            ));
+            ))
+            .children((!s.demo).then(|| {
+                row()
+                    .gap(8.0)
+                    .center_y()
+                    .flex_wrap()
+                    .child(
+                        button(
+                            "save-search-defaults",
+                            "Save as my default search",
+                            false,
+                            State::save_search_defaults,
+                        )
+                        .disabled(s.pending.is_some()),
+                    )
+                    .children(
+                        (s.notice == "Search defaults saved on this Mac.")
+                            .then(|| label("Saved on this Mac", 11.0, 500.0, MINT)),
+                    )
+            }));
         if let Some(results) = s
             .discoveries
             .as_ref()
@@ -1952,7 +2158,12 @@ fn dialog(s: &State, height: f32) -> El {
             }
         }
     }
-    if s.error || s.pending.is_some() || (s.discover && s.discoveries.is_some()) {
+    if s.error
+        || s.pending.is_some()
+        || (s.discover
+            && s.discoveries.is_some()
+            && s.notice != "Search defaults saved on this Mac.")
+    {
         card = card.child(paragraph(
             s.notice.clone(),
             12.0,
@@ -2022,7 +2233,23 @@ fn account_dialog(s: &State) -> El {
                         12.0,
                         SOFT,
                     ));
-                button("sign-out", "Disconnect", false, State::disconnect)
+                card = card.child(button(
+                    "manage-usage",
+                    "Manage ChatGPT usage ↗",
+                    false,
+                    |s| s.visit(auth::USAGE_URL),
+                ));
+                if account.plan_enabled {
+                    button("sign-out", "Disconnect", false, State::disconnect)
+                } else {
+                    card = card.child(button("sign-out", "Disconnect", false, State::disconnect));
+                    button(
+                        "enable-plan-usage",
+                        "Enable plan usage",
+                        true,
+                        State::connect,
+                    )
+                }
             } else {
                 button("sign-in", "Sign in with ChatGPT", true, State::connect)
             }
@@ -2096,6 +2323,44 @@ fn account_dialog(s: &State) -> El {
     )
 }
 
+fn fit_dialog(s: &State) -> El {
+    let dismiss = |s: &mut State| {
+        s.fit_open = false;
+        s.error = false;
+    };
+    let mut card = modal("fit-dialog", 535.0, dismiss)
+        .child(label("Ask about this role", 22.0, 690.0, INK))
+        .child(paragraph("Ask what to verify or how the posting compares with your saved search. This review uses posting details, not your résumé or private notes.", 13.0, SOFT))
+        .child(field("fit-question", "Your question", &s.fit_question,
+            "e.g. Does the listing support working from Miami?", |s| &mut s.fit_question));
+    if s.error {
+        card = card.child(paragraph(&s.notice, 12.0, ERROR));
+    }
+    let mut actions =
+        row()
+            .w_full()
+            .gap(8.0)
+            .flex_wrap()
+            .child(button("cancel-fit", "Cancel", false, dismiss));
+    for provider in [Provider::ChatGpt, Provider::Claude] {
+        if s.can_draft(provider) {
+            actions = actions.child(button(
+                format!("fit-with-{}", provider.name()),
+                format!("Review for {}", provider.name()),
+                true,
+                move |s| s.review_fit(provider),
+            ));
+        }
+    }
+    if !s.can_draft(Provider::ChatGpt) && !s.can_draft(Provider::Claude) {
+        actions = actions.child(button("fit-connect", "Connect a provider", true, |s| {
+            s.fit_open = false;
+            s.show_account();
+        }));
+    }
+    scrim("fit-scrim", card.child(actions))
+}
+
 fn draft_dialog(s: &State) -> El {
     let dismiss = |s: &mut State| {
         if s.pending.is_none() {
@@ -2111,7 +2376,7 @@ fn draft_dialog(s: &State) -> El {
         .cloned()
         .unwrap_or_default();
     let mut card = modal("draft-dialog", 630.0, dismiss)
-        .child(label(if drafting { "Review what you’ll send" } else if s.draft_intent == DraftIntent::Resume { "Review your résumé draft" } else { "Review your draft" }, 23.0, 710.0, INK))
+        .child(label(if drafting { "Review what you’ll send" } else if s.draft_intent == DraftIntent::Resume { "Review your résumé draft" } else if s.draft_intent == DraftIntent::Fit { "Role review" } else { "Review your draft" }, 23.0, 710.0, INK))
         .child(paragraph(if drafting { format!("Send this exact packet to {} only if you’re comfortable sharing it. No employer sees it, and nothing is submitted.", s.draft_provider.recipient()) }
             else { "Check every claim. This draft hasn’t been saved or sent to any employer.".into() }, 13.0, SOFT))
         .child(col().w_full().padding(10.0).fill(INSET).radius(8.0).border(1.0, STROKE)
@@ -2234,6 +2499,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.account_open {
         root = root.child(account_dialog(s));
     }
+    if s.fit_open {
+        root = root.child(fit_dialog(s));
+    }
     if s.draft_preview.is_some() || s.draft_output.is_some() {
         root = root.child(draft_dialog(s));
     }
@@ -2274,6 +2542,7 @@ fn shortcuts(s: &mut State, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
         || s.add_open
         || s.account_open
         || s.confirm_applied
+        || s.fit_open
         || s.profile_editor.is_some()
         || s.draft_preview.is_some()
         || s.draft_output.is_some()
@@ -2518,6 +2787,29 @@ mod tests {
         rt.state.discovery_location.clear();
         click(&mut rt, "confirm-add");
         assert!(rt.state.error && rt.state.pending.is_none());
+    }
+
+    #[test]
+    fn role_question_previews_without_a_request_or_stage_change() {
+        let mut s = State::from_desk(Desk::demo());
+        let i = s.selected.unwrap();
+        let old_stage = s.desk.jobs[i].stage;
+        s.account = Some(auth::Account {
+            email: "synthetic@example.invalid".into(),
+            plan_enabled: true,
+        });
+        s.open_fit();
+        s.fit_question = TextEdit::new("What location should I verify?");
+        s.review_fit(Provider::ChatGpt);
+        assert!(!s.fit_open && s.pending.is_none());
+        assert!(
+            s.draft_preview
+                .as_ref()
+                .unwrap()
+                .contains("What location should I verify?")
+        );
+        assert_eq!(s.desk.jobs[i].stage, old_stage);
+        assert!(s.draft_intent == DraftIntent::Fit);
     }
 
     #[test]

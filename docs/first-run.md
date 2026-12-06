@@ -4,13 +4,15 @@ Use this checklist on the integrated release candidate. It describes the intende
 
 ## A first packet without an account
 
-On a clean workspace, with the network disconnected, choose **Start fresh**, then the local tracker. **Try fictional demo** opens a separate, clearly labeled sample. Leave the demo after editing a card. The real board must still be empty. Starting fresh and quitting immediately should reopen the chosen workspace next time. Opening an existing board must preserve its roles and notes.
+On a clean workspace, with the network disconnected, choose **Open workspace** for the local tracker. **Try demo** opens a separate, clearly labeled sample. Leave the demo after editing a card. The real board must still be empty. Starting fresh and quitting immediately should reopen the chosen workspace next time. Opening an existing board must preserve its roles and notes.
 
 | Step | Action | Pass condition |
 | --- | --- | --- |
+| Search first | Choose **Find my first role** in a new workspace. Enter a title and location, then save defaults. | Search opens directly with keyboard focus. After relaunch both defaults are prefilled, without a provider account or network request. |
 | Choose tools | Skip sign-in and continue locally. | The user can add a role immediately. Optional drafting tools can be configured later from the workspace. |
 | Choose profile evidence | Use a résumé excerpt or choose a LinkedIn profile URL and type two facts. Also try **Skip for now**. | Show exactly which text will be saved. A URL records a reference. A user can paste facts without logging into LinkedIn. Pasting résumé text works without a file upload. If a file chooser is offered, cancelling it leaves the text-entry path available. |
 | Add a role | Manually add “Support engineer” at “Example Studio,” with the URL `https://example.org/jobs/42`. | One card appears in Found. If a user starts with an unsupported or closed posting, keep their input and offer manual entry. A board search with zero matches offers retry or manual entry. |
+| Check where a role came from | Search and add one live employer result. | Employer posting link, match context and published or unknown dates remain visible. Location matches do not claim real-world eligibility. |
 | Review the packet | Add “Wrote six help articles” as confirmed experience and “Ask about weekend coverage” as the role note. Open the packet. | Verify title, URL, the six articles and the question. Unknown achievements, results, dates and qualifications stay blank or flagged. Only selected evidence appears. |
 | Approve one action | Copy the reviewed packet. If a drafting provider is connected, separately preview and confirm one request. | Local copy works offline. Closing the provider preview sends nothing. A successful draft is editable or copyable, with no change to application status. The user reviews every claim before using it. |
 | Track the application | Move to Ready. Open Applied and cancel once, then confirm after a simulated manual submission. | Ready and cancel preserve the previous state and submission date. Confirmation alone records Applied and the submission date. Opening an employer URL leaves the status unchanged. |
@@ -25,6 +27,7 @@ Open Provider accounts from an existing local board. Each choice identifies the 
 
 | Scenario | Exercise | Pass condition |
 | --- | --- | --- |
+| Ask about a role | Open the question composer, enter a question, and inspect the payload with a synthetic account. | No résumé or follow-up data unless pasted into the question, no request before approval, and no change to application status. |
 | ChatGPT disconnected | Open Provider accounts, inspect the offer and close it. | No account required. Copy packet works. No packet leaves the Mac. |
 | Browser sign-in | Start Sign in with ChatGPT. Cancel in the browser, decline plan access after identifying, or let a pending sign-in expire. | Cancellation, identity-only and timeout have accurate states. None enable plan drafting. Retry opens a new authorization attempt. |
 | Plan access | Grant plan usage on an eligible test account. Preview one fictional packet, cancel, then preview and approve it. | The displayed recipient and text match the confirmed request. Only the approved request uses the plan. Local sign-out clears access; the board survives. |
